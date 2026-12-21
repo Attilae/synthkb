@@ -1,0 +1,283 @@
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Computed,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Identity,
+    Index,
+    MetaData,
+    Text,
+    func,
+    select,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    column_property,
+    mapped_column,
+    relationship,
+)
+
+EMBEDDING_DIMENSIONS = 1024
+
+
+class ItemKind(StrEnum):
+    SYNTH = "synth"
+    MODULE = "module"
+    OTHER = "other"
+
+
+class DocumentStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    PROCESSING = "processing"
+    PUBLISHED = "published"
+    REJECTED = "rejected"
+    FAILED = "failed"
+    WITHDRAWN = "withdrawn"
+
+
+class SubmissionStatus(StrEnum):
+    """The review decision. Ingestion progress lives on the document."""
+
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class RequestStatus(StrEnum):
+    OPEN = "open"
+    ACCEPTED = "accepted"
+    FULFILLED = "fulfilled"
+    DECLINED = "declined"
+    DUPLICATE = "duplicate"
+
+
+def text_enum(enum: type[StrEnum], name: str) -> Enum:
+    """Store enum values as text with a CHECK, not a native Postgres enum."""
+    return Enum(
+        enum,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=32,
+        values_callable=lambda members: [member.value for member in members],
+    )
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(table_name)s_%(column_0_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+    type_annotation_map = {str: Text, datetime: DateTime(timezone=True)}
+
+
+class Record:
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True, sort_order=-1
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), sort_order=100
+    )
+
+
+class Updated:
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now(), sort_order=101
+    )
+
+
+# User ids (*_by, user_id) are Better Auth ids. They have no foreign key because Better
+# Auth owns its tables and Alembic must not depend on them.
+
+
+class Item(Record, Updated, Base):
+    __tablename__ = "items"
+
+    maker: Mapped[str]
+    name: Mapped[str]
+    kind: Mapped[ItemKind] = mapped_column(text_enum(ItemKind, "kind"))
+    aliases: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'")
+    )
+    # A dumped synthkb.specs.ItemSpecs.
+    specs: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    specs_verified_by: Mapped[str | None]
+
+    documents: Mapped[list["Document"]] = relationship(back_populates="item")
+
+    __table_args__ = (
+        CheckConstraint(
+            "specs_verified_by IS NULL OR specs IS NOT NULL",
+            name="verified_specs_exist",
+        ),
+        Index(
+            "uq_items_maker_name", text("lower(maker)"), text("lower(name)"), unique=True
+        ),
+        Index("ix_items_aliases", "aliases", postgresql_using="gin"),
+    )
+
+
+class Document(Record, Updated, Base):
+    __tablename__ = "documents"
+
+    # Null until an admin confirms which item an upload belongs to.
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), index=True)
+    type: Mapped[str] = mapped_column(server_default="manual")
+    revision: Mapped[str | None]
+    language: Mapped[str] = mapped_column(server_default="en")
+    sha256: Mapped[str]
+    status: Mapped[DocumentStatus] = mapped_column(
+        text_enum(DocumentStatus, "status"),
+        server_default=DocumentStatus.PENDING_REVIEW.value,
+        index=True,
+    )
+    source_url: Mapped[str | None]
+    rights_note: Mapped[str | None]
+    uploaded_by: Mapped[str]
+
+    item: Mapped[Item | None] = relationship(back_populates="documents")
+    chunks: Mapped[list["Chunk"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )
+    submissions: Mapped[list["Submission"]] = relationship(back_populates="document")
+
+    __table_args__ = (
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
+        CheckConstraint(
+            "status <> 'published' OR item_id IS NOT NULL", name="published_has_item"
+        ),
+        # A rejected or withdrawn file may be uploaded again.
+        Index(
+            "uq_documents_sha256_active",
+            "sha256",
+            unique=True,
+            postgresql_where=text("status NOT IN ('rejected', 'withdrawn')"),
+        ),
+    )
+
+
+class Chunk(Record, Base):
+    __tablename__ = "chunks"
+
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    page: Mapped[int]
+    section: Mapped[str | None]
+    text: Mapped[str]
+    embedding: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english'::regconfig, coalesce(section, '') || ' ' || text)",
+            persisted=True,
+        ),
+        nullable=False,
+    )
+
+    document: Mapped[Document] = relationship(back_populates="chunks")
+
+    __table_args__ = (
+        CheckConstraint("page >= 1", name="page_positive"),
+        Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+
+class Submission(Record, Updated, Base):
+    __tablename__ = "submissions"
+
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+    submitted_by: Mapped[str] = mapped_column(index=True)
+    status: Mapped[SubmissionStatus] = mapped_column(
+        text_enum(SubmissionStatus, "status"),
+        server_default=SubmissionStatus.PENDING_REVIEW.value,
+        index=True,
+    )
+    reviewed_by: Mapped[str | None]
+    reason: Mapped[str | None]
+
+    document: Mapped[Document] = relationship(back_populates="submissions")
+
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'pending_review') = (reviewed_by IS NULL)",
+            name="decision_has_reviewer",
+        ),
+        CheckConstraint(
+            "status <> 'rejected' OR reason IS NOT NULL", name="rejection_has_reason"
+        ),
+    )
+
+
+class Request(Record, Updated, Base):
+    __tablename__ = "requests"
+
+    maker: Mapped[str]
+    name: Mapped[str]
+    status: Mapped[RequestStatus] = mapped_column(
+        text_enum(RequestStatus, "status"),
+        server_default=RequestStatus.OPEN.value,
+        index=True,
+    )
+    merged_into: Mapped[int | None] = mapped_column(
+        ForeignKey("requests.id"), index=True
+    )
+    requested_by: Mapped[str] = mapped_column(index=True)
+
+    voters: Mapped[list["RequestVote"]] = relationship(
+        back_populates="request", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'duplicate') = (merged_into IS NOT NULL)",
+            name="duplicate_is_merged",
+        ),
+        CheckConstraint("merged_into <> id", name="not_merged_into_itself"),
+    )
+
+
+class RequestVote(Base):
+    """One upvote. The primary key stops a user from voting twice."""
+
+    __tablename__ = "request_votes"
+
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("requests.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    request: Mapped[Request] = relationship(back_populates="voters")
+
+
+# Counted from request_votes on load, so it cannot drift from the real votes.
+Request.votes = column_property(
+    select(func.count())
+    .select_from(RequestVote)
+    .where(RequestVote.request_id == Request.id)
+    .correlate_except(RequestVote)
+    .scalar_subquery()
+)
