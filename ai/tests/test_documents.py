@@ -6,16 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 import httpx
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from pdfs import write_pdf
+from tokens import SECRET, auth
 from synthkb import documents, jobs
 from synthkb.api import create_app
-from synthkb.auth import AUDIENCE
 from synthkb.database import get_session
 from synthkb.jobs import MAX_ATTEMPTS, claim_job, publish, run_next_job
 from synthkb.models import (
@@ -28,7 +27,6 @@ from synthkb.models import (
 )
 from synthkb.storage import document_key, storage_from_env
 
-SECRET = "s" * 32
 MATHS = {"new_item": {"maker": "Make Noise", "name": "Maths", "kind": "module"}}
 
 
@@ -89,18 +87,6 @@ def offline(storage, monkeypatch) -> TestClient:
 def pdf(tmp_path) -> bytes:
     write_pdf(tmp_path / "maths.pdf", ["Rise and Fall", None, "Power 60mA"])
     return (tmp_path / "maths.pdf").read_bytes()
-
-
-def auth(role="user", sub="user_1", secret=SECRET, **claims) -> dict[str, str]:
-    payload = {
-        "sub": sub,
-        "role": role,
-        "aud": AUDIENCE,
-        "exp": time.time() + 60,
-        **claims,
-    }
-    payload = {key: value for key, value in payload.items() if value is not None}
-    return {"Authorization": f"Bearer {jwt.encode(payload, secret, 'HS256')}"}
 
 
 ADMIN = {"role": "admin", "sub": "admin_1"}

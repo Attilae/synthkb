@@ -11,6 +11,7 @@ from synthkb.extract import (
     InvalidSpecs,
     validate_extracted,
 )
+from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
 
 
@@ -19,6 +20,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI()
     app.include_router(documents_router)
+    app.include_router(search_router)
 
     @app.post("/extract-specs", response_model=ItemSpecs)
     async def extract_specs(
