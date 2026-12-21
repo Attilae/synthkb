@@ -1,0 +1,31 @@
+[project]
+name = "synthkb"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Erdei Attila", email = "attila.erdei87@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=2.23.0",
+    "fastapi>=0.168.3",
+    "pydantic>=2.14.4",
+    "pypdf[crypto]>=7.4.1",
+    "typer>=0.29.5",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+synthkb = "synthkb:main"
+kb = "synthkb.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.26,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]

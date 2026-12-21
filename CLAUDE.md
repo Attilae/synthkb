@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, and `POST /extract-specs`. There is no database client yet.
+
+## Commands
+
+There is no root-level task runner; run commands from the relevant directory.
+
+```console
+docker compose up -d              # Postgres 17 + pgvector on localhost:5432 (from the root)
+
+# ai/ (Python >=3.11, uv)
+uv sync --locked --dev
+uv run pytest
+uv run pytest tests/test_database.py::test_name
+uv run synthkb                    # only prints the local database URL
+uv run kb inspect path/to/manual.pdf
+uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and set ANTHROPIC_API_KEY first
+
+# web/ (pnpm; CI uses Node 22)
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm build
+pnpm lint
+pnpm test                         # vitest run
+pnpm vitest run lib/database.test.ts -t "test name"
+pnpm exec tsc --noEmit            # excludes *.test.ts
+```
+
+CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, type checking and `pnpm build` are not covered, so run them locally.
+
+## Architecture
+
+`web/` (Next.js App Router) and `ai/` (Python) are independent projects with their own lockfiles. They share no code; the Postgres database in `compose.yml` is their intended common point.
+
+**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. Nothing reads the `DATABASE_URL` environment variable yet. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. The tests never connect to Postgres and pass without Docker.
+
+`POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
+
+- `specs.py`: the output schema. Scalar fields are wrapped in `Cited` (value plus page number), `cv_ranges` items carry their own `page`, and a field not stated in the manual is null.
+- `extract.py`: request models, the `Extractor` protocol, and `validate_extracted`, which rejects citations to pages that weren't in the request. `cited_pages` special-cases `cv_ranges` by name, so a new list-valued field must be added there or its citations go unchecked.
+- `claude.py`: the production `Extractor`, using Claude structured output. Its system prompt states units and null rules that must stay in step with `specs.py`. The model comes from `ANTHROPIC_MODEL`, with a default that is duplicated in `.env.example`.
+- `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in Claude. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The Anthropic SDK validates against `ItemSpecs` itself, so malformed output from Claude surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
+
+Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `ANTHROPIC_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
+
+`docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
+
+## Manuals
+
+`manuals/` holds manufacturer PDFs for popular Eurorack modules and synths. The PDFs are copyrighted and gitignored, so they exist only locally; `manuals/sources.csv` is the committed record of rank, source URL, checksum, and which manuals are link-only. `manuals/week1.md` records the eight manuals chosen for the first extraction pass. Module ranks come from DivKid's published 2024 list and synth ranks from Reverb's 2025 bestsellers. Don't scrape ModularGrid: its robots.txt blocks AI crawlers and requires written authorization to extract data for other datasets. Inspect tests build fixture PDFs; they do not read `manuals/`.
+
+## Web specifics
+
+@web/AGENTS.md
+
+- `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.
+- Tailwind v4 runs through the `@tailwindcss/turbopack` loader rule in `next.config.ts`, not PostCSS. Theme tokens live in `app/globals.css` (`@theme inline`); there is no Tailwind config file.
+- Vitest uses the `node` environment with no DOM or React testing setup, and the `@/*` path alias from `tsconfig.json` is not configured for it.

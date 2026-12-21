@@ -1,0 +1,44 @@
+import asyncio
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
+
+from synthkb.extract import (
+    Extractor,
+    ExtractSpecsRequest,
+    InvalidSpecs,
+    validate_extracted,
+)
+from synthkb.specs import ItemSpecs
+
+
+def create_app(
+    get_extractor: Callable[[], Extractor], timeout: float = 30
+) -> FastAPI:
+    app = FastAPI()
+
+    @app.post("/extract-specs", response_model=ItemSpecs)
+    async def extract_specs(
+        body: ExtractSpecsRequest,
+        extractor: Annotated[Extractor, Depends(get_extractor)],
+    ) -> ItemSpecs:
+        try:
+            async with asyncio.timeout(timeout):
+                raw = await extractor.extract_specs(body.pages)
+        except TimeoutError:
+            raise HTTPException(
+                status_code=504, detail={"error": "timeout"}
+            ) from None
+        except Exception:
+            raise HTTPException(
+                status_code=502, detail={"error": "provider_failed"}
+            ) from None
+        try:
+            return validate_extracted(raw, body.pages)
+        except InvalidSpecs:
+            raise HTTPException(
+                status_code=422, detail={"error": "invalid_specs"}
+            ) from None
+
+    return app
