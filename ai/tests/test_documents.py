@@ -194,6 +194,12 @@ def test_only_admins_review(offline, path) -> None:
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/submissions", "/documents/1/file"])
+def test_only_admins_see_submissions_and_files(offline, path) -> None:
+    assert offline.get(path).status_code == 401
+    assert offline.get(path, headers=auth()).status_code == 403
+
+
 # File checks
 
 
@@ -273,6 +279,67 @@ def test_an_unknown_item_is_refused(client, storage, pdf) -> None:
 
 
 # Review
+
+
+def listed(client, **params):
+    response = client.get("/submissions", params=params, headers=auth(**ADMIN))
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_admins_list_pending_submissions(client, engine, pdf) -> None:
+    assert listed(client) == {"submissions": [], "next_after": None}
+    with Session(engine) as session:
+        item = Item(maker="Make Noise", name="Maths", kind="module")
+        session.add(item)
+        session.commit()
+        item_id = item.id
+    first = upload(
+        client, pdf, item_id=item_id, source_url="https://example.com/m.pdf"
+    ).json()
+    second = upload(client, pdf + b"\n", headers=auth(sub="user_2")).json()
+
+    known, unknown = listed(client)["submissions"]
+    assert (known["id"], known["submitted_by"]) == (first["submission_id"], "user_1")
+    assert known["document"]["id"] == first["document_id"]
+    assert known["document"]["source_url"] == "https://example.com/m.pdf"
+    assert known["document"]["item"] == {
+        "id": item_id,
+        "maker": "Make Noise",
+        "name": "Maths",
+        "kind": "module",
+    }
+    assert unknown["id"] == second["submission_id"]
+    assert unknown["document"]["item"] is None
+
+    assert approve(client, first["submission_id"], {}).status_code == 200
+    assert [row["id"] for row in listed(client)["submissions"]] == [unknown["id"]]
+    reviewed = listed(client, status="approved")["submissions"]
+    assert [row["reviewed_by"] for row in reviewed] == ["admin_1"]
+
+
+def test_submissions_are_paged(client, pdf) -> None:
+    ids = [
+        upload(client, pdf + b"\n" * extra).json()["submission_id"]
+        for extra in range(3)
+    ]
+    page = listed(client, limit=2)
+    assert [row["id"] for row in page["submissions"]] == ids[:2]
+    assert page["next_after"] == ids[1]
+    page = listed(client, limit=2, after=page["next_after"])
+    assert [row["id"] for row in page["submissions"]] == ids[2:]
+    assert page["next_after"] is None
+
+
+def test_admins_view_the_pdf(client, pdf) -> None:
+    document_id = upload(client, pdf).json()["document_id"]
+    response = client.get(f"/documents/{document_id}/file", headers=auth(**ADMIN))
+    assert (response.status_code, response.content) == (200, pdf)
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith("inline")
+    assert response.headers["cache-control"] == "private, no-store"
+    missing = client.get("/documents/999999/file", headers=auth(**ADMIN))
+    assert missing.status_code == 404
 
 
 def test_approval_confirms_the_item_and_queues_one_job(client, engine, pdf) -> None:

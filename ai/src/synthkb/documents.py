@@ -2,19 +2,21 @@
 
 import hashlib
 import tempfile
+from datetime import datetime
 from typing import Annotated, BinaryIO
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     HttpUrl,
     StringConstraints,
     model_validator,
 )
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from starlette.concurrency import run_in_threadpool
 
 from synthkb.auth import CurrentAdmin, CurrentUser, User
@@ -87,6 +89,47 @@ class ReviewState(BaseModel):
     submission_id: int | None = None
     item_id: int | None
     status: DocumentStatus
+
+
+class ItemSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    maker: str
+    name: str
+    kind: ItemKind
+
+
+class DocumentSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    status: DocumentStatus
+    type: str
+    revision: str | None
+    language: str
+    source_url: str | None
+    rights_note: str | None
+    item: ItemSummary | None
+
+
+class SubmissionSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    status: SubmissionStatus
+    submitted_by: str
+    created_at: datetime
+    reviewed_by: str | None
+    reason: str | None
+    document: DocumentSummary
+
+
+class SubmissionPage(BaseModel):
+    submissions: list[SubmissionSummary]
+    next_after: int | None = Field(
+        description="Pass as `after` for the next page. Null on the last page."
+    )
 
 
 def error(status_code: int, code: str, **extra: object) -> HTTPException:
@@ -192,6 +235,57 @@ async def upload_document(
         return await run_in_threadpool(
             store_upload, session, storage, user, details, file, sha256
         )
+
+
+@router.get("/submissions")
+def list_submissions(
+    admin: CurrentAdmin,
+    session: DatabaseSession,
+    status: SubmissionStatus = SubmissionStatus.PENDING_REVIEW,
+    after: int = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> SubmissionPage:
+    """Oldest first, so the longest-waiting upload is reviewed first."""
+    rows = session.scalars(
+        select(Submission)
+        .where(Submission.status == status, Submission.id > after)
+        .options(joinedload(Submission.document).joinedload(Document.item))
+        .order_by(Submission.id)
+        .limit(limit + 1)
+    ).all()
+    page = rows[:limit]
+    return SubmissionPage(
+        submissions=[SubmissionSummary.model_validate(row) for row in page],
+        next_after=page[-1].id if len(rows) > limit else None,
+    )
+
+
+@router.get(
+    "/documents/{document_id}/file",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def view_document_file(
+    document_id: int,
+    admin: CurrentAdmin,
+    session: DatabaseSession,
+    storage: FileStorage,
+) -> Response:
+    """The original PDF, shown in the browser. The bucket itself stays private."""
+    document = session.get(Document, document_id)
+    if document is None:
+        raise error(404, "document_not_found")
+    key = document_key(document.sha256)
+    session.rollback()  # no open transaction while the file is fetched
+    return Response(
+        storage.get(key),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="document-{document_id}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def pending_submission(session: Session, submission_id: int) -> Submission:
