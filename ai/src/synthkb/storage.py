@@ -1,0 +1,52 @@
+import os
+from functools import lru_cache
+from typing import Any, BinaryIO, Protocol
+
+import boto3
+from botocore.config import Config
+
+
+def document_key(sha256: str) -> str:
+    """Files are stored by content, so storing the same file twice is harmless."""
+    return f"documents/{sha256}.pdf"
+
+
+class Storage(Protocol):
+    def put(self, key: str, file: BinaryIO) -> None: ...
+
+    def get(self, key: str) -> bytes: ...
+
+
+class S3Storage:
+    """A private S3-compatible bucket. Never sets an ACL or creates a URL."""
+
+    def __init__(self, client: Any, bucket: str) -> None:
+        self._client = client
+        self._bucket = bucket
+
+    def put(self, key: str, file: BinaryIO) -> None:
+        self._client.put_object(
+            Bucket=self._bucket, Key=key, Body=file, ContentType="application/pdf"
+        )
+
+    def get(self, key: str) -> bytes:
+        return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+
+
+@lru_cache
+def storage_from_env() -> S3Storage:
+    """Credentials and region come from the standard AWS_* variables."""
+    bucket = os.environ.get("S3_BUCKET")
+    if not bucket:
+        raise RuntimeError("S3_BUCKET is not set")
+    client = boto3.client(
+        "s3",
+        endpoint_url=os.environ.get("S3_ENDPOINT_URL") or None,
+        config=Config(
+            s3={"addressing_style": "path"},
+            connect_timeout=5,
+            read_timeout=60,
+            retries={"mode": "standard", "max_attempts": 3},
+        ),
+    )
+    return S3Storage(client, bucket)

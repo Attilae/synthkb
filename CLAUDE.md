@@ -2,14 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, and `POST /extract-specs`. SQLAlchemy models and Alembic migrations define the core tables, but no route uses the database yet.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket. The web app does not call it yet.
 
 ## Commands
 
 There is no root-level task runner; run commands from the relevant directory.
 
 ```console
-docker compose up -d              # Postgres 17 + pgvector on localhost:5432 (from the root)
+docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333 (from the root)
 
 # ai/ (Python >=3.11, uv)
 uv sync --locked --dev
@@ -20,7 +20,8 @@ uv run alembic upgrade head       # DATABASE_URL, or the local database
 uv run alembic revision --autogenerate -m "message"
 uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
-uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and set ANTHROPIC_API_KEY first
+uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
+uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
 
 # web/ (pnpm; CI uses Node 22)
 pnpm install --frozen-lockfile
@@ -38,7 +39,7 @@ CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, 
 
 `web/` (Next.js App Router) and `ai/` (Python) are independent projects with their own lockfiles. They share no code; the Postgres database in `compose.yml` is their intended common point.
 
-**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it for Alembic; the web app doesn't read it. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
+**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it; the web app doesn't read it. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
 
 `POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
 
@@ -49,7 +50,7 @@ CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, 
 
 Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `ANTHROPIC_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests` and `request_votes`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth will keep its own tables in the same database. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched, and queries must filter for that themselves.
@@ -58,7 +59,18 @@ Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `
 - `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
 - Embeddings are fixed at 1024 dimensions; another size needs a migration and re-embedding.
 
-`ai/tests/test_models.py` runs its schema tests only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
+Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftest.py`) run only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
+
+### Upload and ingestion
+
+`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document.
+
+- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. The web app is meant to sign it. `/extract-specs` does not check it yet.
+- `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
+- `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
+- `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
+- Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
+- `embed.py`: Voyage `voyage-4` with `input_type: "document"`. Search must embed questions with the same model family and `input_type: "query"`.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 

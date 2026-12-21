@@ -6,9 +6,9 @@ A reviewed knowledge base for synthesizers and Eurorack modules.
 |---|---|
 | `web/` | Next.js app |
 | `ai/` | Python service, managed with uv |
-| `compose.yml` | Postgres 17 with pgvector |
+| `compose.yml` | Postgres 17 with pgvector, and S3-compatible storage |
 
-The database password in `compose.yml` is for this local database only.
+The passwords in `compose.yml` are for these local services only.
 
 ```console
 docker compose up -d
@@ -16,10 +16,11 @@ cd ai && uv run alembic upgrade head
 cd ai && uv run pytest
 cd ai && uv run kb inspect ../manuals/modules/make-noise_maths.pdf
 cd ai && uv run --env-file ../.env uvicorn synthkb.main:app --reload
+cd ai && uv run --env-file ../.env kb worker
 cd web && pnpm test
 cd web && pnpm dev
 ```
 
-`POST /extract-specs` takes manual pages and returns validated `ItemSpecs`. Tests use a fake extractor and do not call the API. `.env` needs `ANTHROPIC_API_KEY` to run the server.
+`POST /extract-specs` takes manual pages and returns validated `ItemSpecs`. Tests use a fake extractor and do not call the API. Uploaded manuals go to a private bucket and wait for an admin; `kb worker` then parses, chunks, embeds and publishes the approved ones. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
 
 `DATABASE_URL` for the local database is in `.env.example`. CI runs the Python and Next.js test suites.

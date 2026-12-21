@@ -14,6 +14,7 @@ from sqlalchemy import (
     Index,
     MetaData,
     Text,
+    UniqueConstraint,
     func,
     select,
     text,
@@ -60,6 +61,13 @@ class RequestStatus(StrEnum):
     FULFILLED = "fulfilled"
     DECLINED = "declined"
     DUPLICATE = "duplicate"
+
+
+class JobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
 
 
 def text_enum(enum: type[StrEnum], name: str) -> Enum:
@@ -176,8 +184,10 @@ class Chunk(Record, Base):
     __tablename__ = "chunks"
 
     document_id: Mapped[int] = mapped_column(
-        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+        ForeignKey("documents.id", ondelete="CASCADE")
     )
+    # Order within the document. Unique, so chunks can never be stored twice.
+    position: Mapped[int]
     page: Mapped[int]
     section: Mapped[str | None]
     text: Mapped[str]
@@ -194,6 +204,9 @@ class Chunk(Record, Base):
     document: Mapped[Document] = relationship(back_populates="chunks")
 
     __table_args__ = (
+        UniqueConstraint(
+            "document_id", "position", name="uq_chunks_document_id_position"
+        ),
         CheckConstraint("page >= 1", name="page_positive"),
         Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
         Index(
@@ -201,6 +214,36 @@ class Chunk(Record, Base):
             "embedding",
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+
+class IngestionJob(Record, Updated, Base):
+    """One request to parse, chunk, embed and publish a document."""
+
+    __tablename__ = "ingestion_jobs"
+
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[JobStatus] = mapped_column(
+        text_enum(JobStatus, "status"), server_default=JobStatus.QUEUED.value
+    )
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    run_after: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Another worker may take over a running job after this time.
+    locked_until: Mapped[datetime | None]
+    error: Mapped[str | None]
+
+    __table_args__ = (
+        CheckConstraint(
+            "status <> 'running' OR locked_until IS NOT NULL", name="running_has_lease"
+        ),
+        Index(
+            "uq_ingestion_jobs_document_id_active",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
         ),
     )
 

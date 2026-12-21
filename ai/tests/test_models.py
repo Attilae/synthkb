@@ -1,14 +1,8 @@
-import os
-import uuid
-from collections.abc import Iterator
-from pathlib import Path
 from typing import get_args
 
 import pytest
 from alembic import command
-from alembic.config import Config
-from sqlalchemy import Engine, create_engine, func, inspect, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -37,8 +31,8 @@ TABLES = {
     "submissions",
     "requests",
     "request_votes",
+    "ingestion_jobs",
 }
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 
 def test_database_url_defaults_to_the_local_database(monkeypatch) -> None:
@@ -59,37 +53,6 @@ def test_item_kinds_match_the_extracted_specs() -> None:
     cited = get_args(ItemSpecs.model_fields["kind"].annotation)[0]
     allowed = get_args(cited.model_fields["value"].annotation)
     assert {kind.value for kind in ItemKind} == set(allowed)
-
-
-@pytest.fixture(scope="module")
-def migrated() -> Iterator[tuple[Engine, Config]]:
-    """A temporary database, so an existing one is never touched."""
-    if not TEST_DATABASE_URL:
-        pytest.skip("TEST_DATABASE_URL is not set")
-    server = make_url(TEST_DATABASE_URL).set(drivername="postgresql+psycopg")
-    name = f"synthkb_test_{uuid.uuid4().hex}"
-    admin = create_engine(server, isolation_level="AUTOCOMMIT")
-    with admin.connect() as connection:
-        connection.execute(text(f"CREATE DATABASE {name}"))
-    url = server.set(database=name)
-    engine = create_engine(url)
-    config = Config(Path(__file__).resolve().parents[1] / "alembic.ini")
-    try:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
-            command.upgrade(config, "head")
-            yield engine, config
-    finally:
-        engine.dispose()
-        with admin.connect() as connection:
-            connection.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
-        admin.dispose()
-
-
-@pytest.fixture
-def session(migrated: tuple[Engine, Config]) -> Iterator[Session]:
-    with Session(migrated[0]) as session:
-        yield session  # closing rolls back
 
 
 def make_document(**values) -> Document:
@@ -150,6 +113,7 @@ def test_a_published_manual_round_trips(session: Session) -> None:
         status=DocumentStatus.PUBLISHED,
         chunks=[
             Chunk(
+                position=0,
                 page=3,
                 section="Power",
                 text="Rising envelopes",
@@ -182,7 +146,7 @@ def test_new_rows_wait_for_review(session: Session) -> None:
 
 
 def test_deleting_a_document_deletes_its_chunks(session: Session) -> None:
-    document = make_document(chunks=[Chunk(page=1, text="x")])
+    document = make_document(chunks=[Chunk(position=0, page=1, text="x")])
     session.add(document)
     session.flush()
     session.delete(document)
