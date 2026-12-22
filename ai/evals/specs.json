@@ -1,0 +1,10 @@
+{
+  "synths/arturia_microfreak.pdf": {"maker": "Arturia", "name": "MicroFreak", "kind": "synth", "hp": null, "depth": null, "current_plus_12v_ma": null, "current_minus_12v_ma": null, "current_plus_5v_ma": null, "midi": true},
+  "synths/elektron_syntakt.pdf": {"maker": "Elektron", "name": "Syntakt", "kind": "synth", "hp": null, "depth": 176, "current_plus_12v_ma": null, "current_minus_12v_ma": null, "current_plus_5v_ma": null, "midi": true},
+  "synths/dirtywave_m8.pdf": {"maker": "Dirtywave", "name": "M8", "kind": "synth", "hp": null, "current_plus_12v_ma": null, "current_minus_12v_ma": null, "midi": true},
+  "synths/moog_minimoog-model-d.pdf": {"maker": "Moog", "name": "Minimoog Model D", "kind": "synth", "hp": null, "depth": 435, "current_plus_12v_ma": null, "current_minus_12v_ma": null, "current_plus_5v_ma": null, "midi": true},
+  "modules/expert-sleepers_disting-mk4.pdf": {"maker": "Expert Sleepers", "name": "disting mk4", "kind": "module", "hp": null, "depth": null, "current_plus_12v_ma": 51, "current_minus_12v_ma": 19, "midi": true},
+  "modules/alm-busy-circuits_pamelas-pro-workout.pdf": {"maker": "ALM", "name": "Pamela's Pro Workout", "kind": "module", "hp": 8, "depth": 32, "current_plus_12v_ma": 60, "current_minus_12v_ma": 10, "current_plus_5v_ma": null},
+  "modules/make-noise_maths.pdf": {"maker": "Make Noise", "name": "Maths", "kind": "module", "hp": 20, "depth": null, "current_plus_12v_ma": 60, "current_minus_12v_ma": 50, "current_plus_5v_ma": null, "midi": null},
+  "modules/make-noise_morphagene.pdf": {"maker": "Make Noise", "name": "Morphagene", "kind": "module", "hp": 20, "depth": null, "current_plus_12v_ma": 165, "current_minus_12v_ma": 20, "current_plus_5v_ma": null, "midi": null}
+}

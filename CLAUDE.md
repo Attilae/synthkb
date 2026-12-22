@@ -64,10 +64,12 @@ Branches: `develop` is the default. Branch features from it and merge them back;
 
 - `specs.py`: the output schema. Scalar fields are wrapped in `Cited` (value plus page number), `cv_ranges` items carry their own `page`, and a field not stated in the manual is null.
 - `extract.py`: request models, the `Extractor` protocol, and `validate_extracted`, which rejects citations to pages that weren't in the request. `cited_pages` special-cases `cv_ranges` by name, so a new list-valued field must be added there or its citations go unchecked.
-- `claude.py`: the production `Extractor`, using Claude structured output. Its system prompt states units and null rules that must stay in step with `specs.py`. The model comes from `ANTHROPIC_MODEL`, with a default that is duplicated in `.env.example`.
-- `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in Claude. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The Anthropic SDK validates against `ItemSpecs` itself, so malformed output from Claude surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
+- `openrouter.py`: the production `Extractor`, using strict JSON output through OpenRouter. Its system prompt states units and null rules that must stay in step with `specs.py`. `OPENROUTER_MODELS` lists models in the order they are tried, with a default that is duplicated in `.env.example`. Requests only go to providers that support the schema and do not collect data; keep both settings.
+- `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in OpenRouter. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The extractor validates against `ItemSpecs` itself, so malformed output surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
 
-Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `ANTHROPIC_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
+Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `OPENROUTER_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
+
+`ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
 Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 

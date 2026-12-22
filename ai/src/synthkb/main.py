@@ -1,4 +1,5 @@
 from synthkb.api import create_app
-from synthkb.claude import claude_from_env
+from synthkb.openrouter import openrouter_from_env
 
-app = create_app(claude_from_env)
+# A 150-page manual took the default model up to 21 seconds.
+app = create_app(openrouter_from_env, timeout=90)

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Callable
 from typing import Annotated
 
@@ -13,6 +14,9 @@ from synthkb.extract import (
 )
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
+
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -34,7 +38,8 @@ def create_app(
             raise HTTPException(
                 status_code=504, detail={"error": "timeout"}
             ) from None
-        except Exception:
+        except Exception as exc:
+            logger.warning("spec extraction failed: %r", exc)
             raise HTTPException(
                 status_code=502, detail={"error": "provider_failed"}
             ) from None
