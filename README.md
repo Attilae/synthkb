@@ -6,7 +6,7 @@ A reviewed knowledge base for synthesizers and Eurorack modules.
 |---|---|
 | `web/` | Next.js app |
 | `ai/` | Python service, managed with uv |
-| `compose.yml` | Postgres 17 with pgvector, and S3-compatible storage |
+| `compose.yml` | Postgres 17 with pgvector, S3-compatible storage, and an inbox that catches every email |
 
 The passwords in `compose.yml` are for these local services only.
 
@@ -25,7 +25,9 @@ cd web && pnpm dev
 
 Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Signed-in users can ask questions, up to 30 a day: answers are written through OpenRouter from published manuals and checked specs only, and every statement shows its quote and page. They can also request missing manuals and vote at `/requests`; admins review those at `/review/requests`. Embeddings come from Voyage, with OpenAI as an optional fallback; Voyage also reranks the passages that answers are written from. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
 
-The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role.
+The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role and must confirm their email address before signing in.
+
+Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): links to confirm an address or choose a new password from the web app, and news about requested manuals from the worker. Locally nothing leaves the computer; read it at http://localhost:8025.
 
 `DATABASE_URL` for the local database is in `.env.example`. CI runs all tests on every push to any branch.
 

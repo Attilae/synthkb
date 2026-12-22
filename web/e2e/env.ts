@@ -7,7 +7,15 @@ export const aiUrl = `http://127.0.0.1:${aiPort}`;
 export const databaseUrl = "postgresql://synthkb:synthkb@127.0.0.1:55432/synthkb";
 export const authTokenSecret = "e2e-only-token-secret-0123456789abcdef";
 
+// Mailpit keeps every email that the servers send.
+export const mailUrl = "http://127.0.0.1:58025";
+const mailEnv = {
+  SMTP_URL: "smtp://127.0.0.1:51025",
+  EMAIL_FROM: "Synth KB <hello@synthkb.test>",
+};
+
 export const webEnv = {
+  ...mailEnv,
   DATABASE_URL: databaseUrl,
   BETTER_AUTH_SECRET: "e2e-only-session-secret-0123456789abcdef",
   BETTER_AUTH_URL: webUrl,
@@ -16,6 +24,8 @@ export const webEnv = {
 };
 
 export const aiEnv = {
+  ...mailEnv,
+  WEB_URL: webUrl,
   DATABASE_URL: databaseUrl,
   AUTH_TOKEN_SECRET: authTokenSecret,
   S3_ENDPOINT_URL: "http://127.0.0.1:58333",

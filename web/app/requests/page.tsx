@@ -19,8 +19,8 @@ export default function RequestsPage({ searchParams }: PageProps<"/requests">) {
         <div className="mx-auto w-full max-w-[1400px] px-6 py-9">
           <h1 className="heading text-4xl sm:text-5xl">Requested manuals</h1>
           <p className="mt-3 mb-6 max-w-[60ch] text-lg">
-            Vote for the ones you want. When a manual is published, its request moves to the end of
-            this page with a link.
+            Vote for the ones you want. When a manual is published, we email everyone who voted and
+            move its request to the end of this page with a link.
           </p>
           <Suspense fallback={<div className="min-h-20" />}>
             <Ask />

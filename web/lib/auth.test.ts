@@ -7,6 +7,11 @@ const server = process.env.TEST_DATABASE_URL;
 const origin = "http://localhost:3000";
 const password = "correct horse battery";
 
+const sent = vi.hoisted(() => [] as { to: string; subject: string; text: string }[]);
+vi.mock("./email", () => ({
+  sendEmail: async (message: (typeof sent)[number]) => void sent.push(message),
+}));
+
 // Runs in its own temporary database, like the Python schema tests.
 describe.skipIf(!server)("auth", () => {
   const name = `synthkb_test_${randomUUID().replaceAll("-", "")}`;
@@ -56,10 +61,19 @@ describe.skipIf(!server)("auth", () => {
       .map((cookie) => cookie.split(";")[0])
       .join("; ");
 
+  const signIn = (email: string, value = password) =>
+    post("/sign-in/email", { email, password: value });
+
+  /** Open the link in the last email, as its reader would. */
+  const openLink = () =>
+    auth.handler(new Request(/https?:\/\/\S+/.exec(sent.at(-1)!.text)![0]));
+
   async function signUp(email: string) {
     const response = await post("/sign-up/email", { name: "Test", email, password });
     expect(response.status).toBe(200);
-    return { cookie: cookieOf(response), id: (await response.json()).user.id as string };
+    await openLink();
+    const { user } = await response.json();
+    return { cookie: cookieOf(await signIn(email)), id: user.id as string };
   }
 
   const roleOf = async (cookie: string) =>
@@ -77,8 +91,10 @@ describe.skipIf(!server)("auth", () => {
       password,
       role: "admin",
     });
-    if (response.ok) expect(await roleOf(cookieOf(response))).toBe("user");
-    else expect(response.status).toBe(400);
+    if (response.ok) {
+      await openLink();
+      expect(await roleOf(cookieOf(await signIn("sneaky@example.com")))).toBe("user");
+    } else expect(response.status).toBe(400);
   });
 
   it("lets only admins change roles, and applies the change at once", async () => {
@@ -99,12 +115,56 @@ describe.skipIf(!server)("auth", () => {
 
   it("signs in with the right password only, and signs out", async () => {
     await signUp("login@example.com");
-    const attempt = (value: string) =>
-      post("/sign-in/email", { email: "login@example.com", password: value });
-    expect((await attempt("wrong password")).status).toBe(401);
-    const cookie = cookieOf(await attempt(password));
+    expect((await signIn("login@example.com", "wrong password")).status).toBe(401);
+    const cookie = cookieOf(await signIn("login@example.com"));
     expect(await roleOf(cookie)).toBe("user");
     expect((await post("/sign-out", {}, cookie)).status).toBe(200);
     expect(await roleOf(cookie)).toBeUndefined();
+  });
+
+  it("asks for a confirmed address, and never repeats the name in an email", async () => {
+    const email = "unconfirmed@example.com";
+    const create = () => post("/sign-up/email", { name: "Buy now http://x.test", email, password });
+    const created = await create();
+    expect(created.headers.getSetCookie()).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({ to: email, subject: "Confirm your email for Synth KB" });
+    const count = sent.length;
+    expect((await signIn(email, "wrong password")).status).toBe(401);
+    expect(sent).toHaveLength(count);
+    expect((await signIn(email)).status).toBe(403);
+    expect(sent).toHaveLength(count + 1);
+
+    const again = await create();
+    expect(again.status).toBe(200);
+    expect(Object.keys(await again.json())).toEqual(Object.keys(await created.json()));
+    expect(sent.at(-1)!.subject).toBe("You already have a Synth KB account");
+    expect(sent.filter(({ to }) => to === email).map(({ text }) => text).join()).not.toContain(
+      "x.test",
+    );
+  });
+
+  it("replaces a forgotten password once and ends every session", async () => {
+    const email = "forgot@example.com";
+    const { cookie } = await signUp(email);
+    const ask = (to: string) =>
+      post("/request-password-reset", { email: to, redirectTo: "/reset-password" });
+    const count = sent.length;
+    const unknown = await ask("nobody@example.com");
+    expect(sent).toHaveLength(count);
+    const known = await ask(email);
+    expect(await known.json()).toEqual(await unknown.json());
+
+    const page = new URL((await openLink()).headers.get("location")!, origin);
+    expect(page.pathname).toBe("/reset-password");
+    const save = () =>
+      post("/reset-password", {
+        newPassword: "a different password",
+        token: page.searchParams.get("token"),
+      });
+    expect((await save()).status).toBe(200);
+    expect((await save()).status).toBe(400);
+    expect(await roleOf(cookie)).toBeUndefined();
+    expect((await signIn(email)).status).toBe(401);
+    expect((await signIn(email, "a different password")).status).toBe(200);
   });
 });

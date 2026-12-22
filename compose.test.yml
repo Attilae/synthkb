@@ -34,3 +34,14 @@ services:
       test: wget -q -O /dev/null http://127.0.0.1:8333/healthz
       interval: 1s
       retries: 60
+
+  # Catches every email. Read them at http://localhost:58025
+  mail:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:51025:1025"
+      - "127.0.0.1:58025:8025"
+    healthcheck:
+      test: /mailpit readyz
+      interval: 1s
+      retries: 60

@@ -3,7 +3,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { signAiToken } from "../lib/ai-token";
 import type { Role } from "../lib/roles";
-import { aiUrl, authTokenSecret, databaseUrl } from "./env";
+import { aiUrl, authTokenSecret, databaseUrl, mailUrl } from "./env";
 
 process.env.AUTH_TOKEN_SECRET = authTokenSecret;
 
@@ -23,7 +23,29 @@ export function field(page: Page, label: string) {
   return page.getByLabel(label).filter({ visible: true });
 }
 
-/** Create an account through the form. Leaves the page signed in. */
+/** The text of the email with this subject, once it arrives. */
+export async function emailTo(address: string, subject: string): Promise<string> {
+  const query = new URLSearchParams({ query: `to:"${address}" subject:"${subject}"` });
+  let id: string | undefined;
+  await expect(async () => {
+    const found = await (await fetch(`${mailUrl}/api/v1/search?${query}`)).json();
+    id = found.messages[0]?.ID;
+    expect(id).toBeTruthy();
+  }).toPass({ timeout: 15_000 });
+  return (await (await fetch(`${mailUrl}/api/v1/message/${id}`)).json()).Text;
+}
+
+export function linkIn(text: string): string {
+  return /https?:\/\/\S+/.exec(text)![0];
+}
+
+export async function signIn(page: Page, email: string, secret = password) {
+  await field(page, "Email").fill(email);
+  await field(page, "Password").fill(secret);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** Create an account, confirm its address and sign in. */
 export async function signUp(page: Page, name = "Test Person") {
   const email = `${randomUUID()}@example.com`;
   await page.goto("/sign-up");
@@ -31,6 +53,10 @@ export async function signUp(page: Page, name = "Test Person") {
   await field(page, "Email").fill(email);
   await field(page, "Password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await page.goto(linkIn(await emailTo(email, "Confirm your email")));
+  await expect(page.getByText("Your email address is confirmed.")).toBeVisible();
+  await signIn(page, email);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   return email;
 }

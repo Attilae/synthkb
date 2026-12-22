@@ -2,38 +2,74 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
-import { buttonClass, fieldClass, inputClass } from "./styles";
+import { buttonClass, fieldClass, inputClass, linkClass } from "./styles";
 
-export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
+type Mode = "sign-in" | "sign-up" | "forgot" | "reset";
+
+const titles: Record<Mode, string> = {
+  "sign-in": "Sign in",
+  "sign-up": "Create account",
+  forgot: "Forgot your password?",
+  reset: "Choose a new password",
+};
+
+const buttons: Record<Mode, string> = {
+  "sign-in": "Sign in",
+  "sign-up": "Create account",
+  forgot: "Send the link",
+  reset: "Save password",
+};
+
+function problem(error: { status: number; code?: string; message?: string }): string {
+  if (error.status === 429) return "Too many attempts. Wait a while and try again.";
+  if (error.code === "EMAIL_NOT_VERIFIED") {
+    return "Confirm your email address first. We just sent you a new link.";
+  }
+  if (error.code === "INVALID_TOKEN") return "This link has expired or was already used.";
+  return error.message ?? "Something went wrong. Try again.";
+}
+
+export function AuthForm({
+  mode,
+  token,
+  children,
+}: {
+  mode: Mode;
+  /** From the link in the email, to choose a new password. */
+  token?: string;
+  children?: ReactNode;
+}) {
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
-  const signUp = mode === "sign-up";
-  const title = signUp ? "Create account" : "Sign in";
+  const [sentTo, setSentTo] = useState<string>();
+  const newPassword = mode === "sign-up" || mode === "reset";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email"));
     const password = String(form.get("password"));
+    const send = {
+      "sign-in": () => authClient.signIn.email({ email, password }),
+      "sign-up": () => authClient.signUp.email({ name: String(form.get("name")), email, password }),
+      forgot: () => authClient.requestPasswordReset({ email, redirectTo: "/reset-password" }),
+      reset: () => authClient.resetPassword({ newPassword: password, token }),
+    }[mode];
     setPending(true);
     setError(undefined);
     try {
-      const result = signUp
-        ? await authClient.signUp.email({ name: String(form.get("name")), email, password })
-        : await authClient.signIn.email({ email, password });
+      const result = await send();
       if (result.error) {
-        setError(
-          result.error.status === 429
-            ? "Too many attempts. Wait a moment and try again."
-            : (result.error.message ?? "Something went wrong. Try again."),
-        );
-        return;
+        setError(problem(result.error));
+      } else if (mode === "sign-up" || mode === "forgot") {
+        setSentTo(email);
+      } else {
+        router.push(mode === "reset" ? "/sign-in?reset=1" : "/");
+        router.refresh();
       }
-      router.push("/");
-      router.refresh();
     } catch {
       setError("Could not reach the server. Try again.");
     } finally {
@@ -41,56 +77,92 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
     }
   }
 
+  if (sentTo) {
+    return (
+      <AuthPage title="Check your email">
+        <div role="status" className="flex flex-col gap-4">
+          {mode === "sign-up" ? (
+            <p>
+              We sent a link to <strong className="wrap-anywhere">{sentTo}</strong>. Open it to
+              confirm your address, then sign in.
+            </p>
+          ) : (
+            <p>
+              If <strong className="wrap-anywhere">{sentTo}</strong> has an account, we sent it a
+              link to choose a new password. It works for one hour.
+            </p>
+          )}
+          <p className="text-muted">
+            Nothing there? Check your spam folder.
+            {mode === "sign-up" && " Signing in sends you a new link."}
+          </p>
+        </div>
+        <Link href="/sign-in" className={linkClass}>
+          Go to sign in
+        </Link>
+      </AuthPage>
+    );
+  }
+
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-col gap-6 px-6 py-16">
-      <h1 className="heading text-4xl">{title}</h1>
+    <AuthPage title={titles[mode]}>
+      {children}
       {/* POST, so a submit before the script loads never puts the password in the URL. */}
       <form method="post" onSubmit={submit} className="flex flex-col gap-5">
-        {signUp && (
+        {mode === "sign-up" && (
           <label className={fieldClass}>
             Name
             <input name="name" required maxLength={100} autoComplete="name" className={inputClass} />
           </label>
         )}
-        <label className={fieldClass}>
-          Email
-          <input name="email" type="email" required autoComplete="email" className={inputClass} />
-        </label>
-        <label className={fieldClass}>
-          Password
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={signUp ? 8 : undefined}
-            maxLength={128}
-            autoComplete={signUp ? "new-password" : "current-password"}
-            aria-describedby={signUp ? "password-hint" : undefined}
-            className={inputClass}
-          />
-          {signUp && (
-            <span id="password-hint" className="font-normal text-muted">
-              At least 8 characters
-            </span>
-          )}
-        </label>
+        {mode !== "reset" && (
+          <label className={fieldClass}>
+            Email
+            <input name="email" type="email" required autoComplete="email" className={inputClass} />
+          </label>
+        )}
+        {mode !== "forgot" && (
+          <label className={fieldClass}>
+            Password
+            <input
+              name="password"
+              type="password"
+              required
+              minLength={newPassword ? 8 : undefined}
+              maxLength={128}
+              autoComplete={newPassword ? "new-password" : "current-password"}
+              className={inputClass}
+            />
+            {newPassword && <span className="font-normal text-muted">At least 8 characters</span>}
+          </label>
+        )}
         <p role="alert" className="font-semibold text-danger empty:hidden">
           {error}
         </p>
-        <button
-          type="submit"
-          disabled={pending}
-          className={buttonClass}
-        >
-          {title}
+        <button type="submit" disabled={pending} className={buttonClass}>
+          {buttons[mode]}
         </button>
       </form>
+      {mode === "sign-in" && (
+        <Link href="/forgot-password" className={linkClass}>
+          Forgot your password?
+        </Link>
+      )}
       <p className="text-muted">
-        {signUp ? "Already have an account? " : "New here? "}
-        <Link href={signUp ? "/sign-in" : "/sign-up"} className="underline">
-          {signUp ? "Sign in" : "Create account"}
+        {mode === "sign-in" ? "New here? " : "Already have an account? "}
+        <Link href={mode === "sign-in" ? "/sign-up" : "/sign-in"} className="underline">
+          {mode === "sign-in" ? "Create account" : "Sign in"}
         </Link>
       </p>
+    </AuthPage>
+  );
+}
+
+export function AuthPage({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <main className="mx-auto flex w-full max-w-sm flex-col gap-6 px-6 py-16">
+      <h1 className="heading text-4xl">{title}</h1>
+      {children}
     </main>
   );
 }

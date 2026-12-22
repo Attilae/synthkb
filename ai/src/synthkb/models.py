@@ -419,6 +419,10 @@ class RequestVote(Base):
     )
     user_id: Mapped[str] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # When this person was told that the manual is published; see notices.py.
+    notified_at: Mapped[datetime | None]
+    notify_attempts: Mapped[int] = mapped_column(server_default="0")
+    notify_after: Mapped[datetime | None]
 
     request: Mapped[Request] = relationship(back_populates="voters")
 

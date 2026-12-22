@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { expect, field, makeAdmin, publish, signUp, test } from "./helpers";
+import { emailTo, expect, field, linkIn, makeAdmin, publish, signUp, test } from "./helpers";
 
 const unique = () => `Wish${randomUUID().slice(0, 8)}`;
 
@@ -21,7 +21,7 @@ test("a requested manual collects votes and is linked once it is published", asy
   const name = unique();
   await page.goto("/requests");
   await expect(page.getByText("to request a manual or vote.")).toBeVisible();
-  await signUp(page);
+  const email = await signUp(page);
   await request(page, name);
   await expect(page.getByText(`Requested: E2E ${name}.`)).toBeVisible();
   const mine = row(page, name).getByRole("button", { name: "Vote for" });
@@ -46,6 +46,8 @@ test("a requested manual collects votes and is linked once it is published", asy
     await expect(link).toBeVisible({ timeout: 500 });
   }).toPass({ timeout: 30_000 });
   await expect(row(page, name)).toContainText("You voted for it.");
+  await page.goto(linkIn(await emailTo(email, `The E2E ${name} manual is here`)));
+  await expect(page.getByRole("heading", { name })).toBeVisible();
   await request(page, name);
   await expect(page.getByText(`We already have a manual for E2E ${name}.`)).toBeVisible();
   await page.getByRole("link", { name: "Open its page" }).click();

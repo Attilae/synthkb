@@ -9,7 +9,7 @@ Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The
 There is no root-level task runner; run commands from the relevant directory.
 
 ```console
-docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333 (from the root)
+docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333, email inbox (Mailpit) on localhost:8025 (from the root)
 
 # ai/ (Python >=3.11, uv)
 uv sync --locked --dev
@@ -142,7 +142,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Every write to requests or votes, and `publish` in the worker, first takes the lock in `lock_requests`. That is what keeps merging, voting and publishing apart, so new writes must take it too.
 - Publishing a manual fulfils the requests that match its item's name or aliases, declined ones included. An admin links requests with other wording by hand. A withdrawn manual can be requested again.
 - Merging moves the votes, once per user, and `merged_into` is always one step long.
-- Voters are not notified: the app cannot send email yet, so `/requests` lists what was published.
+- `notices.py` emails voters from the worker. A vote on a fulfilled request without `notified_at` is due, so there is no queue to fill. It reads Better Auth's `user` table, which may not exist yet, and only writes to people with a confirmed address. It gives up after 5 attempts or 7 days.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
@@ -156,6 +156,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 - Env vars live in `web/.env` (copy `web/.env.example`). It is separate from the root `.env`, and `AUTH_TOKEN_SECRET` must be the same in both.
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
+- Email goes out over plain SMTP: `lib/email.ts` for accounts and `ai/src/synthkb/mail.py` for voters, both with `SMTP_URL` and `EMAIL_FROM`. Without them, development uses Mailpit and production fails to send. The worker needs `WEB_URL` too, and sends nothing if one is missing.
+- People must confirm their address before they can sign in, and signing in sends a new link. Sign-up and password reset give the same answer whether or not an account exists; keep it that way. Never put a name from the sign-up form in an email.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
 - `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
 - `lib/answers.ts` mirrors the responses of `answers.py`, and `lib/requests.ts` those of `request_routes.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
