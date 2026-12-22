@@ -17,7 +17,7 @@ export function SignOutButton() {
   }
 
   return (
-    <button type="button" onClick={signOut} className="underline">
+    <button type="button" onClick={signOut} className="min-h-11 underline underline-offset-4">
       {failed ? "Sign out failed, try again" : "Sign out"}
     </button>
   );

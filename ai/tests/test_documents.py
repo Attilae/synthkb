@@ -204,6 +204,11 @@ def test_only_admins_see_submissions_and_files(offline, path) -> None:
     assert offline.get(path, headers=auth()).status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/uploads", "/items"])
+def test_lists_need_a_token(offline, path) -> None:
+    assert offline.get(path).status_code == 401
+
+
 # File checks
 
 
@@ -223,6 +228,11 @@ def test_large_files_are_refused(offline, storage, monkeypatch, streamed) -> Non
     assert response.status_code == 413
     assert response.json()["detail"] == {"error": "file_too_large", "max_bytes": 10}
     assert storage.files == {}
+
+
+def test_bad_file_names_are_refused(offline, pdf) -> None:
+    for name in ["a\x00.pdf", "a\n.pdf", "x" * 256]:
+        assert upload(offline, pdf, file_name=name).status_code == 422
 
 
 def test_unsafe_source_links_are_refused(offline, pdf) -> None:
@@ -335,6 +345,48 @@ def test_submissions_are_paged(client, pdf) -> None:
     assert page["next_after"] is None
 
 
+def test_reviewed_submissions_are_listed_newest_first(client, pdf) -> None:
+    ids = []
+    for extra in range(3):
+        ids.append(upload(client, pdf + b"\n" * extra).json()["submission_id"])
+        url = f"/submissions/{ids[-1]}/reject"
+        client.post(url, json={"reason": "blurry"}, headers=auth(**ADMIN))
+    page = listed(client, status="rejected", limit=2)
+    assert [row["id"] for row in page["submissions"]] == ids[:0:-1]
+    page = listed(client, status="rejected", limit=2, after=page["next_after"])
+    assert [row["id"] for row in page["submissions"]] == ids[:1]
+    assert page["next_after"] is None
+
+
+def test_users_follow_their_own_uploads(client, pdf) -> None:
+    first = upload(client, pdf, file_name="maths.pdf").json()
+    second = upload(client, pdf + b"\n", file_name="mäths v2.pdf").json()
+    upload(client, pdf + b"\n\n", headers=auth(sub="user_2"))
+    url = f"/submissions/{first['submission_id']}/reject"
+    client.post(url, json={"reason": "blurry"}, headers=auth(**ADMIN))
+
+    rows = client.get("/uploads", headers=auth()).json()
+    assert [
+        (row["id"], row["document"]["file_name"], row["document"]["status"])
+        for row in rows
+    ] == [
+        (second["submission_id"], "mäths v2.pdf", "pending_review"),
+        (first["submission_id"], "maths.pdf", "rejected"),
+    ]
+    assert [row["reason"] for row in rows] == [None, "blurry"]
+    assert "reviewed_by" not in rows[1]
+
+
+def test_items_are_listed_by_maker_and_name(client, engine) -> None:
+    with Session(engine) as session:
+        for maker, name in [("moog", "DFAM"), ("Make Noise", "Maths"), ("Make Noise", "DPO")]:
+            session.add(Item(maker=maker, name=name, kind="module"))
+        session.commit()
+    rows = client.get("/items", headers=auth()).json()
+    assert [row["name"] for row in rows] == ["DPO", "Maths", "DFAM"]
+    assert set(rows[0]) == {"id", "maker", "name", "kind"}
+
+
 def test_admins_view_the_pdf(client, pdf) -> None:
     document_id = upload(client, pdf).json()["document_id"]
     response = client.get(f"/documents/{document_id}/file", headers=auth(**ADMIN))
@@ -438,7 +490,7 @@ def test_temporary_errors_are_retried_then_fail(client, engine, storage, pdf) ->
         make_due(engine)
     assert (job(engine).status, job(engine).error) == ("failed", "ConnectError: down")
     assert state(engine, document_id) == ("failed", [])
-    assert rerun(client, document_id).status_code == 202
+    assert rerun(client, document_id).json()["status"] == "approved"
     run_next_job(engine, storage, voyage())
     assert state(engine, document_id) == PUBLISHED
 

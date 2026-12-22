@@ -23,7 +23,7 @@ cd web && pnpm exec auth create-admin --email you@example.com
 cd web && pnpm dev
 ```
 
-`POST /extract-specs` takes manual pages and returns validated `ItemSpecs`. Tests use a fake extractor and do not call the API. Uploaded manuals go to a private bucket and wait for an admin; `kb worker` then parses, chunks, embeds and publishes the approved ones. Embeddings come from Voyage, with OpenAI as an optional fallback. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
+`POST /extract-specs` takes manual pages and returns validated `ItemSpecs`. Tests use a fake extractor and do not call the API. Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. Embeddings come from Voyage, with OpenAI as an optional fallback. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
 
 The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role.
 

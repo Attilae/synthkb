@@ -16,7 +16,7 @@ from pydantic import (
 )
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, load_only
 from starlette.concurrency import run_in_threadpool
 
 from synthkb.auth import CurrentAdmin, CurrentUser, User
@@ -47,10 +47,21 @@ LongText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
 ]
 
+FileName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+    ),
+]
+
 
 class UploadDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    file_name: FileName | None = None
     item_id: int | None = None
     revision: ShortText | None = None
     language: ShortText = "en"
@@ -106,6 +117,7 @@ class DocumentSummary(BaseModel):
     id: int
     status: DocumentStatus
     type: str
+    file_name: str | None
     revision: str | None
     language: str
     source_url: str | None
@@ -130,6 +142,17 @@ class SubmissionPage(BaseModel):
     next_after: int | None = Field(
         description="Pass as `after` for the next page. Null on the last page."
     )
+
+
+class UploadSummary(BaseModel):
+    """What uploaders see of their own submission: not who reviewed it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    reason: str | None
+    document: DocumentSummary
 
 
 def error(status_code: int, code: str, **extra: object) -> HTTPException:
@@ -197,6 +220,7 @@ def store_upload(
 
     document = Document(
         item_id=details.item_id,
+        file_name=details.file_name,
         revision=details.revision,
         language=details.language,
         source_url=str(details.source_url) if details.source_url else None,
@@ -237,20 +261,54 @@ async def upload_document(
         )
 
 
+@router.get("/items")
+def list_items(user: CurrentUser, session: DatabaseSession) -> list[ItemSummary]:
+    """Every item, to choose from when uploading or reviewing."""
+    rows = session.scalars(
+        select(Item)
+        .options(load_only(Item.maker, Item.name, Item.kind))
+        .order_by(func.lower(Item.maker), func.lower(Item.name))
+    )
+    return [ItemSummary.model_validate(row) for row in rows]
+
+
+@router.get("/uploads")
+def list_own_uploads(
+    user: CurrentUser,
+    session: DatabaseSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[UploadSummary]:
+    """The caller's own submissions, newest first."""
+    rows = session.scalars(
+        select(Submission)
+        .where(Submission.submitted_by == user.id)
+        .options(joinedload(Submission.document).joinedload(Document.item))
+        .order_by(Submission.id.desc())
+        .limit(limit)
+    )
+    return [UploadSummary.model_validate(row) for row in rows]
+
+
 @router.get("/submissions")
 def list_submissions(
     admin: CurrentAdmin,
     session: DatabaseSession,
     status: SubmissionStatus = SubmissionStatus.PENDING_REVIEW,
-    after: int = 0,
+    after: int | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> SubmissionPage:
-    """Oldest first, so the longest-waiting upload is reviewed first."""
+    """Pending ones oldest first, so the longest-waiting upload is reviewed
+    first. Reviewed ones newest first."""
+    pending = status is SubmissionStatus.PENDING_REVIEW
+    query = select(Submission).where(Submission.status == status)
+    if after is not None:
+        query = query.where(
+            Submission.id > after if pending else Submission.id < after
+        )
     rows = session.scalars(
-        select(Submission)
-        .where(Submission.status == status, Submission.id > after)
+        query
         .options(joinedload(Submission.document).joinedload(Document.item))
-        .order_by(Submission.id)
+        .order_by(Submission.id if pending else Submission.id.desc())
         .limit(limit + 1)
     ).all()
     page = rows[:limit]
@@ -387,6 +445,9 @@ def rerun_ingestion(
         raise error(409, "already_running")
     if document.status not in (DocumentStatus.FAILED, DocumentStatus.PUBLISHED):
         raise error(409, "not_ingestible", status=document.status)
+    # A published document stays searchable; a failed one is waiting again.
+    if document.status is DocumentStatus.FAILED:
+        document.status = DocumentStatus.APPROVED
     session.add(IngestionJob(document_id=document.id))
     session.commit()
     return ReviewState(
