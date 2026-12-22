@@ -60,7 +60,7 @@ Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
 - `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
-- Embeddings are fixed at 1024 dimensions; another size needs a migration and re-embedding.
+- `chunks.embedding` holds Voyage vectors and `chunks.openai_embedding` OpenAI ones. The two can't be compared, so never query one column with the other provider's vector. Both are fixed at 1024 dimensions; another size needs a migration and re-embedding.
 
 Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftest.py`) run only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
 
@@ -73,7 +73,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
 - `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
-- `embed.py`: Voyage `voyage-4` with `input_type: "document"`. Questions use `embed_query`, which sends `input_type: "query"`.
+- `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
+- `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
 
 ### Search
 
@@ -83,7 +84,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Full-text matches any word, not all of them, because full questions rarely satisfy an AND query.
 - `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
-- If Voyage fails, search falls back to full-text and returns `degraded: true`.
+- If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).

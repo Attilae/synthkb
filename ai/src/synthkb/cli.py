@@ -6,12 +6,14 @@ from typing import Annotated
 import typer
 
 from synthkb.database import get_engine
-from synthkb.embed import voyage_from_env
+from synthkb.embed import embedders_from_env
 from synthkb.inspect import inspect_pdf
-from synthkb.jobs import run_next_job
+from synthkb.jobs import fill_embeddings, run_next_job
 from synthkb.storage import storage_from_env
 
 POLL_SECONDS = 2
+# How often to look for chunks that an embedding provider missed.
+FILL_SECONDS = 300
 
 app = typer.Typer()
 
@@ -38,10 +40,17 @@ def worker(
     """Parse, chunk, embed and publish approved documents."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    engine, storage, embedder = get_engine(), storage_from_env(), voyage_from_env()
+    engine, storage, embedders = get_engine(), storage_from_env(), embedders_from_env()
+    filling = fill_embeddings(engine, embedders)
+    next_fill = time.monotonic() + FILL_SECONDS
     while True:
-        if run_next_job(engine, storage, embedder):
+        if run_next_job(engine, storage, embedders):
+            continue
+        if next(filling, False):
             continue
         if once:
             return
+        if time.monotonic() >= next_fill:
+            filling = fill_embeddings(engine, embedders)
+            next_fill = time.monotonic() + FILL_SECONDS
         time.sleep(POLL_SECONDS)
