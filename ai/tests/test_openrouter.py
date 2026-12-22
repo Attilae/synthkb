@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from synthkb.api import create_app
+from synthkb.auth import current_admin
 from synthkb.extract import ManualPage
 from synthkb.openrouter import URL, OpenRouterExtractor, openrouter_from_env
 from synthkb.specs import ItemSpecs
@@ -76,7 +77,9 @@ def test_the_schema_is_strict_everywhere() -> None:
     ],
 )
 def test_failures_are_a_clean_error(status, body) -> None:
-    client = TestClient(create_app(lambda: extractor(status, body)))
+    app = create_app(lambda: extractor(status, body))
+    app.dependency_overrides[current_admin] = lambda: None
+    client = TestClient(app)
     pages = [page.model_dump() for page in PAGES]
     response = client.post("/extract-specs", json={"pages": pages})
     assert response.status_code == 502

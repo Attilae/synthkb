@@ -12,9 +12,8 @@ import sys
 
 from pypdf import PdfReader
 
-from synthkb.extract import ManualPage
+from synthkb.extract import MAX_PAGES, ManualPage
 
-MAX_PAGES = 1000
 MAX_CHARACTERS = 5_000_000
 TIMEOUT_SECONDS = 120
 MEMORY_BYTES = 2 * 1024**3

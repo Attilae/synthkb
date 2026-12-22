@@ -29,6 +29,7 @@ from synthkb.models import (
     Document,
     DocumentStatus,
     IngestionJob,
+    JobKind,
     Item,
     Submission,
 )
@@ -142,9 +143,10 @@ def state(engine, document_id) -> tuple[str, list[tuple[int, int, str]]]:
         return document.status.value, [(c.position, c.page, c.text) for c in chunks]
 
 
-def job(engine) -> IngestionJob:
+def job(engine, kind=JobKind.INGEST) -> IngestionJob:
+    query = select(IngestionJob).where(IngestionJob.kind == kind)
     with Session(engine) as session:
-        return session.scalars(select(IngestionJob).order_by(IngestionJob.id)).all()[-1]
+        return session.scalars(query.order_by(IngestionJob.id)).all()[-1]
 
 
 def make_due(engine) -> None:

@@ -1,7 +1,7 @@
 """Upload to search through real Postgres, real S3 storage and the real worker.
 
 Needs TEST_DATABASE_URL and TEST_S3_ENDPOINT_URL; compose.test.yml runs both.
-Only the embedding providers are fake.
+Only the embedding providers and OpenRouter are fake.
 """
 
 import os
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from fake_embeddings import OPENAI, VOYAGE, fake_embedders
+from fake_openrouter import fake_extractor
 from pdfs import write_pdf
 from synthkb import cli
 from synthkb.api import create_app
@@ -71,6 +72,7 @@ def client(engine, bucket, down, monkeypatch):
     storage_from_env.cache_clear()
     embedders = fake_embedders(down)
     monkeypatch.setattr(cli, "embedders_from_env", lambda: embedders)
+    monkeypatch.setattr(cli, "openrouter_from_env", fake_extractor)
     app = create_app(lambda: None)
     app.dependency_overrides[embedders_from_env] = lambda: embedders
     yield TestClient(app)
@@ -130,6 +132,24 @@ def test_an_upload_is_searchable_only_after_approval(client, pdf) -> None:
     assert client.post(url, headers=ADMIN).status_code == 202
     work()
     assert search(client, "power")[0] == found
+
+
+def test_extracted_specs_are_public_only_after_an_admin_confirms(client, pdf) -> None:
+    uploaded = upload(client, pdf)
+    approve(client, uploaded["submission_id"])
+    assert client.get("/catalog").json() == []
+    work()
+
+    [item] = client.get("/catalog").json()
+    page = f"/catalog/{item['id']}"
+    assert client.get(page).json()["specs"] is None
+
+    url = f"/documents/{uploaded['document_id']}/specs"
+    draft = client.get(url, headers=ADMIN).json()
+    assert draft["state"] == "ready"
+    assert draft["specs"]["current_plus_12v_ma"] == {"value": 60, "page": 3}
+    assert client.put(url, json=draft["specs"], headers=ADMIN).status_code == 200
+    assert client.get(page).json()["specs"] == draft["specs"]
 
 
 def test_the_stored_pdf_is_private(client, bucket, pdf) -> None:

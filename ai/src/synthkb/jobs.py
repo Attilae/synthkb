@@ -1,12 +1,14 @@
-"""The ingestion queue: approved document in, published chunks out.
+"""The job queue: approved document in, published chunks and draft specs out.
 
-A document has at most one active job. A worker holds a job through a lease, and
+Publishing a document queues a second job that extracts its specs, so a failing
+model never holds back a manual. A document has at most one active job of each
+kind. A worker holds a job through a lease, and
 `attempts` tells workers apart: one that lost its lease can no longer write.
 """
 
 import hashlib
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -20,15 +22,18 @@ from synthkb.embed import (
     embed_documents,
     is_invalid_request,
 )
+from synthkb.extract import ManualPage, validate_extracted
 from synthkb.models import (
     Chunk,
     Document,
     DocumentStatus,
     IngestionJob,
+    JobKind,
     JobStatus,
 )
 from synthkb.parse import ParseError, parse_pdf
 from synthkb.search import published_chunks
+from synthkb.specs import ItemSpecs
 from synthkb.storage import Storage, document_key
 
 MAX_ATTEMPTS = 3
@@ -36,20 +41,28 @@ LEASE = timedelta(minutes=15)
 RETRY_DELAY = timedelta(seconds=30)
 ACTIVE = (JobStatus.QUEUED, JobStatus.RUNNING)
 
+# Reads specs from a manual's pages. None when no provider is configured.
+SpecsReader = Callable[[list[ManualPage]], object]
+
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Claim:
     job_id: int
+    kind: JobKind
     document_id: int
     sha256: str
     attempt: int
 
 
-def has_active_job(session: Session, document_id: int) -> bool:
+def has_active_job(
+    session: Session, document_id: int, kind: JobKind = JobKind.INGEST
+) -> bool:
     query = select(IngestionJob.id).where(
-        IngestionJob.document_id == document_id, IngestionJob.status.in_(ACTIVE)
+        IngestionJob.document_id == document_id,
+        IngestionJob.kind == kind,
+        IngestionJob.status.in_(ACTIVE),
     )
     return session.scalar(query) is not None
 
@@ -62,11 +75,15 @@ def _fail(job: IngestionJob, document: Document, error: str) -> None:
         document.status = DocumentStatus.FAILED
 
 
-def claim_job(session: Session) -> Claim | None:
+def claim_job(
+    session: Session, kinds: tuple[JobKind, ...] = tuple(JobKind)
+) -> Claim | None:
+    """Jobs of other kinds are left waiting."""
     now = func.now()
     query = (
         select(IngestionJob)
         .where(
+            IngestionJob.kind.in_(kinds),
             or_(
                 and_(
                     IngestionJob.status == JobStatus.QUEUED,
@@ -78,13 +95,17 @@ def claim_job(session: Session) -> Claim | None:
                 ),
             )
         )
-        .order_by(IngestionJob.run_after, IngestionJob.id)
+        # Publishing comes first: extraction is slow, and nobody can search yet.
+        .order_by(IngestionJob.kind, IngestionJob.run_after, IngestionJob.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
     while job := session.scalar(query):
         document = session.get_one(Document, job.document_id, with_for_update=True)
-        if document.status in (DocumentStatus.WITHDRAWN, DocumentStatus.REJECTED):
+        published = document.status is DocumentStatus.PUBLISHED
+        if document.status in (DocumentStatus.WITHDRAWN, DocumentStatus.REJECTED) or (
+            job.kind is JobKind.SPECS and not published
+        ):
             _fail(job, document, f"document is {document.status}")
         elif job.attempts >= MAX_ATTEMPTS:
             _fail(job, document, "worker stopped before finishing")
@@ -93,9 +114,11 @@ def claim_job(session: Session) -> Claim | None:
             job.attempts += 1
             job.locked_until = now + LEASE
             # A rerun of a published document stays searchable meanwhile.
-            if document.status is not DocumentStatus.PUBLISHED:
+            if not published:
                 document.status = DocumentStatus.PROCESSING
-            claim = Claim(job.id, document.id, document.sha256, job.attempts)
+            claim = Claim(
+                job.id, job.kind, document.id, document.sha256, job.attempts
+            )
             session.commit()
             return claim
         session.commit()
@@ -119,13 +142,17 @@ def _held(session: Session, claim: Claim) -> tuple[IngestionJob, Document] | Non
     return job, session.get_one(Document, claim.document_id, with_for_update=True)
 
 
-def build_chunks(
-    claim: Claim, storage: Storage, embedders: Embedders
-) -> list[Chunk]:
+def read_manual(claim: Claim, storage: Storage) -> list[ManualPage]:
     data = storage.get(document_key(claim.sha256))
     if hashlib.sha256(data).hexdigest() != claim.sha256:
         raise ParseError("stored file does not match its SHA-256")
-    parts = chunk_pages(parse_pdf(data))
+    return parse_pdf(data)
+
+
+def build_chunks(
+    claim: Claim, storage: Storage, embedders: Embedders
+) -> list[Chunk]:
+    parts = chunk_pages(read_manual(claim, storage))
     vectors = embed_documents(embedders, [part.text for part in parts])
     return [
         Chunk(
@@ -153,6 +180,23 @@ def publish(session: Session, claim: Claim, chunks: list[Chunk]) -> None:
         document.status = DocumentStatus.PUBLISHED
         job.status = JobStatus.SUCCEEDED
         job.error = None
+        # Extraction costs money, so a rerun does not repeat it.
+        if document.extracted_specs is None and not has_active_job(
+            session, document.id, JobKind.SPECS
+        ):
+            session.add(IngestionJob(document_id=document.id, kind=JobKind.SPECS))
+    session.commit()
+
+
+def save_specs(session: Session, claim: Claim, specs: ItemSpecs) -> None:
+    """Keep the draft for an admin. The item's own specs are not touched."""
+    held = _held(session, claim)
+    if held is None:
+        return
+    job, document = held
+    document.extracted_specs = specs.model_dump(mode="json")
+    job.status = JobStatus.SUCCEEDED
+    job.error = None
     session.commit()
 
 
@@ -173,17 +217,33 @@ def record_failure(session: Session, claim: Claim, exc: Exception) -> None:
     session.commit()
 
 
-def run_next_job(engine: Engine, storage: Storage, embedders: Embedders) -> bool:
-    """Run one job if one is due. No transaction is open during the slow part."""
+def run_next_job(
+    engine: Engine,
+    storage: Storage,
+    embedders: Embedders,
+    read_specs: SpecsReader | None = None,
+) -> bool:
+    """Run one job if one is due. No transaction is open during the slow part.
+
+    Without `read_specs`, extraction jobs wait for a worker that has one.
+    """
+    kinds = tuple(JobKind) if read_specs else (JobKind.INGEST,)
     with Session(engine) as session:
-        claim = claim_job(session)
+        claim = claim_job(session, kinds)
     if claim is None:
         return False
     try:
-        chunks = build_chunks(claim, storage, embedders)
-        with Session(engine) as session:
-            publish(session, claim, chunks)
-        logger.info("job %s: finished with %s chunks", claim.job_id, len(chunks))
+        if read_specs and claim.kind is JobKind.SPECS:
+            pages = read_manual(claim, storage)
+            specs = validate_extracted(read_specs(pages), pages)
+            with Session(engine) as session:
+                save_specs(session, claim, specs)
+            logger.info("job %s: extracted specs", claim.job_id)
+        else:
+            chunks = build_chunks(claim, storage, embedders)
+            with Session(engine) as session:
+                publish(session, claim, chunks)
+            logger.info("job %s: finished with %s chunks", claim.job_id, len(chunks))
     except Exception as exc:
         logger.warning("job %s: attempt %s failed: %r", claim.job_id, claim.attempt, exc)
         with Session(engine) as session:

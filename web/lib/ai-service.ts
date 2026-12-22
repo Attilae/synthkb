@@ -4,14 +4,17 @@ import { unstable_rethrow } from "next/navigation";
 import { signAiToken } from "./ai-token";
 import type { CurrentUser } from "./session";
 
-/** Call the AI service as this user. The browser never calls it directly. */
+/**
+ * Call the AI service as this user, or as a visitor with null. Visitors may only
+ * read the catalog. The browser never calls the service directly.
+ */
 export async function aiFetch(
-  user: CurrentUser,
+  user: CurrentUser | null,
   path: `/${string}`,
   init: RequestInit = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${await signAiToken(user)}`);
+  if (user) headers.set("Authorization", `Bearer ${await signAiToken(user)}`);
   const base = process.env.AI_SERVICE_URL || "http://localhost:8000";
   return fetch(new URL(path, base), { ...init, headers });
 }
@@ -31,7 +34,7 @@ export async function tryAiFetch(
 }
 
 /** Read JSON, or null if the service is down or refuses. */
-export async function aiGet<T>(user: CurrentUser, path: `/${string}`): Promise<T | null> {
+export async function aiGet<T>(user: CurrentUser | null, path: `/${string}`): Promise<T | null> {
   const response = await tryAiFetch(user, path);
   if (response?.ok) return response.json();
   if (response) console.error(`AI service: ${response.status} for ${path}`);

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, an upload page and an admin review page; its home page is still a placeholder. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app does not use search or spec extraction yet.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app does not use search yet.
 
 ## Commands
 
@@ -50,7 +50,7 @@ Branches: `develop` is the default. Branch features from it and merge them back;
 
 - `ai/tests/test_integration.py` runs upload, review, the real `kb worker --once` and search in one process against real Postgres and S3. It skips without `TEST_S3_ENDPOINT_URL`.
 - `web/e2e/` runs a browser against the production build, with the API and worker as separate processes (`ai/tests/e2e_services.py`). Steps that have no page yet call the AI service directly with a token from `lib/ai-token.ts`; replace them with page actions as pages are added.
-- Only Voyage and OpenAI are faked, in `ai/tests/fake_embeddings.py`. The real clients run against a mock transport.
+- Only Voyage, OpenAI and OpenRouter are faked, in `ai/tests/fake_embeddings.py` and `fake_openrouter.py`. The real clients run against a mock transport.
 - All settings are in `web/e2e/env.ts`; `.env` is not used. The database is kept between local runs, so e2e tests must use unique names and compare counts with a starting value.
 - Next.js keeps the previous page hidden in the DOM. Find form fields with `field()` from `e2e/helpers.ts`, not `getByLabel`.
 
@@ -60,7 +60,7 @@ Branches: `develop` is the default. Branch features from it and merge them back;
 
 **The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it, and `web/lib/auth.ts` does the same. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
 
-`POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
+`POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (up to `MAX_PAGES`, unique page numbers) and returns `ItemSpecs`. It is for admins and only for trying things out: the worker extracts specs itself, with the same code. The flow spans several files in `ai/src/synthkb/`:
 
 - `specs.py`: the output schema. Scalar fields are wrapped in `Cited` (value plus page number), `cv_ranges` items carry their own `page`, and a field not stated in the manual is null.
 - `extract.py`: request models, the `Extractor` protocol, and `validate_extracted`, which rejects citations to pages that weren't in the request. `cited_pages` special-cases `cv_ranges` by name, so a new list-valued field must be added there or its citations go unchecked.
@@ -86,13 +86,23 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 `POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default and oldest first, reviewed ones newest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private. Any signed-in user can call `GET /uploads` (their own submissions, without the reviewer) and `GET /items`.
 
-- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together. `/extract-specs` does not check it yet.
+- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together.
 - `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
 - `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
 - `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
+- `ingestion_jobs.kind` separates publishing (`ingest`) from spec extraction (`specs`), with one active job per document and kind. Publishing queues the extraction in the same transaction, so a failing model never holds back a manual. Without `OPENROUTER_API_KEY` the worker leaves those jobs waiting.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
+
+### Specs and item pages
+
+`catalog.py` holds both the public catalog and the admin review of extracted specs.
+
+- A model's draft goes to `documents.extracted_specs`. `items.specs` only ever holds specs an admin confirmed; a CHECK requires `specs`, `specs_verified_by` and `specs_document_id` together. Never write a draft to `items`.
+- `GET /catalog` and `GET /catalog/{id}` need no token, because visitors may browse. They must only show items with a published document, and never user ids. Specs disappear when the manual they cite is no longer published.
+- Page numbers in specs count PDF pages of `specs_document_id`, not printed page numbers.
+- `web/lib/specs.ts` mirrors `ItemSpecs` without `maker`, `name` and `kind`, which belong to the item. A new spec field must be added there, in `specFields`, and in `specs.py`.
 
 ### Search
 

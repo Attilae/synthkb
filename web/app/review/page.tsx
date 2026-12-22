@@ -8,11 +8,11 @@ import {
   type Item,
   languageName,
   type Submission,
-  type SubmissionStatus,
   uploadTitle,
 } from "@/lib/uploads";
 import { userNames } from "@/lib/users";
 import { Decision, Retry } from "./decision";
+import { ReviewBar, reviewTabs } from "./review-bar";
 
 export const metadata: Metadata = { title: "Review uploads | Synth KB" };
 
@@ -26,13 +26,7 @@ export default function ReviewPage({ searchParams }: PageProps<"/review">) {
   );
 }
 
-type Page = { submissions: Submission[]; next_after: number | null };
-
-const tabs: [SubmissionStatus, string][] = [
-  ["pending_review", "Waiting"],
-  ["approved", "Approved"],
-  ["rejected", "Rejected"],
-];
+type SubmissionPage = { submissions: Submission[]; next_after: number | null };
 
 const digits = (value: string | string[] | undefined) =>
   typeof value === "string" && /^\d{1,15}$/.test(value) ? value : undefined;
@@ -48,14 +42,13 @@ const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC"
 async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams">) {
   const user = await requireAdmin();
   const params = await searchParams;
-  const status = tabs.find(([key]) => key === params.status)?.[0] ?? "pending_review";
+  const status = reviewTabs.find(([key]) => key === params.status)?.[0] ?? "pending_review";
   const after = digits(params.after);
-  const [page, waiting, items] = await Promise.all([
-    aiGet<Page>(user, `/submissions?status=${status}&limit=50${after ? `&after=${after}` : ""}`),
-    aiGet<Page>(user, "/submissions?limit=100"),
+  const [page, items] = await Promise.all([
+    aiGet<SubmissionPage>(user, `/submissions?status=${status}&limit=50${after ? `&after=${after}` : ""}`),
     aiGet<Item[]>(user, "/items"),
   ]);
-  if (!page || !waiting || !items) {
+  if (!page || !items) {
     return (
       <p role="alert" className="px-6 py-8">
         The review queue is unavailable. Check that the AI service is running.
@@ -66,27 +59,10 @@ async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams
   const current =
     submissions.find(({ id }) => String(id) === digits(params.id)) ?? submissions.at(0);
   const names = await userNames(submissions.map((submission) => submission.submitted_by));
-  const count = `${waiting.submissions.length}${waiting.next_after === null ? "" : "+"}`;
 
   return (
     <>
-      <div className="bg-foreground text-background">
-        <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-6 py-4">
-          <h1 className="heading text-3xl">Review uploads</h1>
-          <nav aria-label="Status" className="flex flex-wrap gap-2">
-            {tabs.map(([key, label]) => (
-              <Link
-                key={key}
-                href={link({ status: key })}
-                aria-current={key === status ? "page" : undefined}
-                className="inline-flex min-h-11 items-center rounded-md border-[1.5px] border-[#8b8f96] px-4 text-[15px] font-semibold aria-[current=page]:border-panel aria-[current=page]:bg-panel aria-[current=page]:text-foreground"
-              >
-                {key === "pending_review" ? `${label} (${count})` : label}
-              </Link>
-            ))}
-          </nav>
-        </div>
-      </div>
+      <ReviewBar user={user} current={status} />
       <div className="mx-auto grid w-full max-w-[1400px] grow lg:grid-cols-[250px_minmax(0,1fr)_340px]">
         <nav aria-label="Uploads" className="border-line lg:border-r">
           {submissions.length === 0 && <p className="px-6 py-6">Nothing here.</p>}
@@ -135,7 +111,7 @@ async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams
 const outcomes: Partial<Record<Submission["document"]["status"], string>> = {
   approved: "Approved. The manual is waiting to be prepared for search.",
   processing: "Approved. The manual is being prepared for search.",
-  published: "Published. It can be searched.",
+  published: "Published. It can be searched, and its specs are under Specs.",
   failed: "Approved, but preparing it for search failed.",
   withdrawn: "Withdrawn. It can no longer be searched.",
 };

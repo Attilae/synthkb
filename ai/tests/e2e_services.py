@@ -1,4 +1,4 @@
-"""The real API and worker with fake embeddings, for the tests in web/e2e.
+"""The real API and worker with fake embeddings and specs, for the tests in web/e2e.
 
 python tests/e2e_services.py api PORT | worker
 """
@@ -8,6 +8,7 @@ import sys
 import uvicorn
 
 from fake_embeddings import fake_embedders
+from fake_openrouter import fake_extractor
 from synthkb import cli
 from synthkb.embed import embedders_from_env
 from synthkb.main import app
@@ -20,6 +21,7 @@ match sys.argv[1:]:
         uvicorn.run(app, host="127.0.0.1", port=int(port), log_level="warning")
     case ["worker"]:
         cli.embedders_from_env = lambda: embedders
+        cli.openrouter_from_env = fake_extractor
         cli.worker()
     case _:
         sys.exit(__doc__)
