@@ -149,6 +149,8 @@ class Document(Record, Updated, Base):
     type: Mapped[str] = mapped_column(server_default="manual")
     revision: Mapped[str | None]
     language: Mapped[str] = mapped_column(server_default="en")
+    # As the uploader named it. Shown to them and admins, never used as a path.
+    file_name: Mapped[str | None]
     sha256: Mapped[str]
     status: Mapped[DocumentStatus] = mapped_column(
         text_enum(DocumentStatus, "status"),

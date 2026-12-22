@@ -4,9 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth-client";
-
-const inputClass =
-  "rounded-md border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700";
+import { buttonClass, fieldClass, inputClass } from "./styles";
 
 export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   const router = useRouter();
@@ -44,21 +42,21 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-sm flex-col gap-6 px-6 py-24">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+    <main className="mx-auto flex w-full max-w-sm flex-col gap-6 px-6 py-16">
+      <h1 className="heading text-4xl">{title}</h1>
       {/* POST, so a submit before the script loads never puts the password in the URL. */}
-      <form method="post" onSubmit={submit} className="flex flex-col gap-4">
+      <form method="post" onSubmit={submit} className="flex flex-col gap-5">
         {signUp && (
-          <label className="flex flex-col gap-1 text-sm">
+          <label className={fieldClass}>
             Name
             <input name="name" required maxLength={100} autoComplete="name" className={inputClass} />
           </label>
         )}
-        <label className="flex flex-col gap-1 text-sm">
+        <label className={fieldClass}>
           Email
           <input name="email" type="email" required autoComplete="email" className={inputClass} />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
+        <label className={fieldClass}>
           Password
           <input
             name="password"
@@ -71,23 +69,23 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
             className={inputClass}
           />
           {signUp && (
-            <span id="password-hint" className="text-zinc-600 dark:text-zinc-400">
+            <span id="password-hint" className="font-normal text-muted">
               At least 8 characters
             </span>
           )}
         </label>
-        <p role="alert" className="text-sm text-red-700 empty:hidden dark:text-red-400">
+        <p role="alert" className="font-semibold text-danger empty:hidden">
           {error}
         </p>
         <button
           type="submit"
           disabled={pending}
-          className="rounded-md bg-foreground px-3 py-2 font-medium text-background disabled:opacity-60"
+          className={buttonClass}
         >
           {title}
         </button>
       </form>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+      <p className="text-muted">
         {signUp ? "Already have an account? " : "New here? "}
         <Link href={signUp ? "/sign-in" : "/sign-up"} className="underline">
           {signUp ? "Sign in" : "Create account"}

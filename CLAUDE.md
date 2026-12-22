@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles; its home and admin pages are still placeholders. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app only calls it for the pending count on `/admin`.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, an upload page and an admin review page; its home page is still a placeholder. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app does not use search or spec extraction yet.
 
 ## Commands
 
@@ -82,7 +82,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 ### Upload and ingestion
 
-`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default, oldest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private.
+`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default and oldest first, reviewed ones newest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private. Any signed-in user can call `GET /uploads` (their own submissions, without the reviewer) and `GET /items`.
 
 - `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together. `/extract-specs` does not check it yet.
 - `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
@@ -116,7 +116,12 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Env vars live in `web/.env` (copy `web/.env.example`). It is separate from the root `.env`, and `AUTH_TOKEN_SECRET` must be the same in both.
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
-- `lib/ai-service.ts` (`aiFetch`) is the only way to call the AI service. It signs a 60-second token for the current user.
+- `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
+- `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
+- Uploads go through the route handler `app/api/uploads`, which streams the body; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` there is also the CSRF protection, so don't loosen it.
+- `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.
+- People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
+- The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.
 
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.
 - Tailwind v4 runs through the `@tailwindcss/turbopack` loader rule in `next.config.ts`, not PostCSS. Theme tokens live in `app/globals.css` (`@theme inline`); there is no Tailwind config file.
