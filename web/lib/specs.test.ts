@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type CatalogItem, filterItems, sourcePage } from "./catalog";
+import { type CatalogItem, closeItems, filterItems, sourcePage } from "./catalog";
 import { fromDraft, type Specs, toDraft, volts } from "./specs";
 
 const specs: Specs = {
@@ -80,4 +80,19 @@ test("only a link to a PDF gets a page", () => {
   expect(sourcePage("https://example.com/maths", 4)).toBeUndefined();
   expect(sourcePage("javascript:alert(1)//.pdf", 4)).toBeUndefined();
   expect(sourcePage(null, 4)).toBeUndefined();
+});
+
+test("a misspelled name finds close items, but not other models", () => {
+  const items = [
+    { id: 1, maker: "Make Noise", name: "Morphagene", kind: "module", aliases: [], hp: null },
+    { id: 2, maker: "Expert Sleepers", name: "disting mk4", kind: "module", aliases: [], hp: null },
+    { id: 3, maker: "Arturia", name: "MicroFreak", kind: "synth", aliases: ["Freak"], hp: null },
+  ] satisfies CatalogItem[];
+  const close = (q: string) => closeItems(items, q).map(({ id }) => id);
+  expect(close("morphagen")).toEqual([1]);
+  expect(close("make noise morhpagene")).toEqual([1]);
+  expect(close("micro fraek")).toEqual([3]);
+  expect(close("disting mk3")).toEqual([]);
+  expect(close("minifreak")).toEqual([]);
+  expect(close("")).toEqual([]);
 });

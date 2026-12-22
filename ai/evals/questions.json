@@ -5,7 +5,7 @@
   {"question": "Can the OR output of Maths go negative?", "manual": "make-noise_maths", "pages": [11, 14, 15], "expect": "\\b(no|not|never|doesn.t|only positive)\\b"},
   {"question": "How much current does Maths draw at -12V?", "manual": "make-noise_maths", "pages": [4], "expect": "\\b50 ?mA"},
   {"question": "What is the maximum reel length on the Morphagene?", "manual": "make-noise_morphagene", "expect": "2\\.9"},
-  {"question": "How do I delete the current reel on Morphagene?", "manual": "make-noise_morphagene", "pages": [9], "expect": "(?s)(?=.*shift)(?=.*rec)"},
+  {"question": "How do I delete the current reel on Morphagene?", "manual": "make-noise_morphagene", "pages": [9, 35], "expect": "(?s)(?=.*shift)(?=.*rec)"},
   {"question": "What voltage range does the Morphagene Vari-Speed CV input take?", "manual": "make-noise_morphagene", "pages": [10], "expect": "\\b4 ?v"},
   {"question": "What happens on Morphagene when the Play input is held low?", "manual": "make-noise_morphagene", "pages": [11, 27, 42], "expect": "stop"},
   {"question": "What tempo range does Pamela's Pro Workout have?", "manual": "alm-busy-circuits_pamelas-pro-workout", "pages": [5], "expect": "(?s)(?=.*10)(?=.*330)"},
@@ -35,5 +35,13 @@
   {"question": "Can the Syntakt run on batteries?", "manual": "elektron_syntakt", "answerable": false},
   {"question": "Is there a quantizer in Maths?", "manual": "make-noise_maths", "answerable": false},
   {"question": "Does the disting mk4 have a quantizer?", "manual": "expert-sleepers_disting-mk4", "expect": "\\b(yes|quanti[sz]er)\\b"},
-  {"question": "How much current does the Morphagene draw at +12V?", "manual": "make-noise_morphagene", "pages": [5], "expect": "165 ?mA"}
+  {"question": "How much current does the Morphagene draw at +12V?", "manual": "make-noise_morphagene", "pages": [5], "expect": "165 ?mA"},
+  {"question": "What is the maximum reel length on the Morphagen?", "manual": "make-noise_morphagene", "expect": "2\\.9"},
+  {"question": "How heavy is the Syntact?", "manual": "elektron_syntakt", "pages": [89], "expect": "1\\.53|3\\.37"},
+  {"question": "What tempo range does Pamelas Pro Workuot have?", "manual": "alm-busy-circuits_pamelas-pro-workout", "pages": [5], "expect": "(?s)(?=.*10)(?=.*330)"},
+  {"question": "What is the largest pitch bend range on the Micro Freak?", "manual": "arturia_microfreak", "pages": [79], "expect": "\\b48\\b|four octaves"},
+  {"question": "How long should the Minimog Model D warm up?", "manual": "moog_minimoog-model-d", "pages": [12], "expect": "(?s)(?=.*10)(?=.*20)"},
+  {"question": "How much current does the disting mk3 draw?", "answerable": false},
+  {"question": "How do I tune the Make Noise Mimeophon?", "answerable": false},
+  {"question": "How many voices does the Arturia MiniFreak have?", "answerable": false}
 ]

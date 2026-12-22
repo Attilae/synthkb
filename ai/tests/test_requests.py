@@ -217,3 +217,22 @@ def test_the_list_is_paged(client) -> None:
         ask(client, name=name)
     page = client.get("/requests?limit=2&offset=2").json()
     assert ([row["name"] for row in page["active"]], page["total"]) == (["C"], 3)
+
+
+def test_admins_edit_aliases(client, engine) -> None:
+    request_id = ask(client, "ALM", "Pams").json()["id"]
+    item_id = publish(engine, "ALM", "Pamela's PRO Workout")
+    url = f"/items/{item_id}/aliases"
+    body = {"aliases": [" Pam's ", "PAMS", "pamelas pro workout", "PPW"]}
+    assert client.put(url, json=body, headers=auth()).status_code == 403
+    saved = client.put(url, json=body, headers=ADMIN)
+    assert saved.json() == {"aliases": ["Pam's", "PPW"]}
+    assert client.get(f"/catalog/{item_id}").json()["aliases"] == ["Pam's", "PPW"]
+    [closed] = board(client)["closed"]
+    assert (closed["id"], closed["item_id"]) == (request_id, item_id)
+
+    for bad in ("?", "", "x" * 101):
+        response = client.put(url, json={"aliases": [bad]}, headers=ADMIN)
+        assert response.status_code == 422
+    missing = client.put("/items/999/aliases", json=body, headers=ADMIN)
+    assert missing.status_code == 404

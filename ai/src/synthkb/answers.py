@@ -24,15 +24,16 @@ from synthkb.auth import CurrentUser
 from synthkb.documents import DatabaseSession, ItemSummary, error
 from synthkb.embed import Embedders, embed_query, embedders_from_env
 from synthkb.models import Answer, AnswerStatus, Document, DocumentStatus, Item
+from synthkb.names import corrected, plain
 from synthkb.openrouter import Reply, chat_request, read_reply, settings
 from synthkb.search import SearchResult, search_chunks
 from synthkb.specs import Cited, ItemSpecs
 
 DEFAULT_MODELS = "openai/gpt-6-luna,mistralai/mistral-5-flash"
 # Raise this with every change to SYSTEM, so saved answers can be compared.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 DAILY_QUESTIONS = 30
-PASSAGES = 10
+PASSAGES = 15
 MAX_ITEMS = 3
 # Manuals are copyrighted: show enough to prove a statement, not whole passages.
 MAX_QUOTE = 300
@@ -130,28 +131,49 @@ class Unsupported(Exception):
 # Finding sources
 
 
-def plain(text: str) -> str:
-    """So "Pamelas pro workout" is recognised as "Pamela's PRO Workout"."""
-    words = re.sub(r"[^\w\s]|_", "", text.lower()).split()
-    return f" {' '.join(words)} "
+class Mentioned(NamedTuple):
+    item_ids: list[int]
+    # What to search for: the question, with a misspelled name put right.
+    search: str
+    # The name that a misspelled one was taken for.
+    guess: str | None = None
 
 
-def mentioned_items(session: Session, question: str) -> list[int]:
-    """Published items that the question names, longest name first."""
+def mentioned_items(session: Session, question: str) -> Mentioned:
+    """Published items that the question names, longest name first.
+
+    Misspellings only count when no name is spelled right.
+    """
     asked = plain(question)
     published = select(Document.item_id).where(
         Document.status == DocumentStatus.PUBLISHED
     )
     rows = session.execute(
-        select(Item.id, Item.name, Item.aliases).where(Item.id.in_(published))
-    )
+        select(Item.id, Item.maker, Item.name, Item.aliases)
+        .where(Item.id.in_(published))
+        .order_by(Item.id)
+    ).all()
     found = []
-    for item_id, name, aliases in rows:
+    for item_id, _, name, aliases in rows:
         names = [plain(text) for text in (name, *aliases)]
         matches = [len(text) for text in names if text.strip() and text in asked]
         if matches:
             found.append((-max(matches), item_id))
-    return [item_id for _, item_id in sorted(found)[:MAX_ITEMS]]
+    if found:
+        items = [item_id for _, item_id in sorted(found)[:MAX_ITEMS]]
+        return Mentioned(items, question)
+    guesses = [
+        (item_id, f"{maker} {name}", text)
+        for item_id, maker, name, aliases in rows
+        if (text := corrected(question, (name, *aliases)))
+    ][:MAX_ITEMS]
+    if not guesses:
+        return Mentioned([], question)
+    return Mentioned(
+        [item_id for item_id, *_ in guesses],
+        guesses[0][2],
+        " or ".join(title for _, title, _ in guesses),
+    )
 
 
 def without_name(session: Session, question: str, item_id: int) -> str:
@@ -201,22 +223,22 @@ def spec_sources(session: Session, item_ids: list[int]) -> list[Source]:
 
 def find_sources(
     session: Session,
-    question: str,
+    about: Mentioned,
     embedding: tuple[str, list[float]] | None,
-    item_id: int | None,
+    only_item: bool = False,
 ) -> tuple[list[Source], list[int]]:
-    """The sources for the model, and the items the question is about."""
-    items = [item_id] if item_id is not None else mentioned_items(session, question)
+    """The sources for the model, and the items they are mainly about."""
+    items, question, guess = about
     results: list[SearchResult] = []
     for each in items:
         limit = max(4, PASSAGES // len(items))
         words = without_name(session, question, each)
         results += search_chunks(session, words, embedding, item_id=each, limit=limit)
-    if item_id is None:
+    if not only_item:
         # A name can also be an ordinary word, so look at the other manuals too.
-        limit = 3 if items else PASSAGES
+        limit = 3 if items and not guess else PASSAGES
         results += search_chunks(session, question, embedding, limit=limit)
-    about = items or list(dict.fromkeys(row.item.id for row in results))[:2]
+    main = items or list(dict.fromkeys(row.item.id for row in results))[:2]
     passages = {
         row.chunk_id: Source(
             kind="passage",
@@ -229,7 +251,7 @@ def find_sources(
         )
         for row in results
     }
-    return spec_sources(session, about) + list(passages.values()), about
+    return spec_sources(session, main) + list(passages.values()), main
 
 
 # Writing and checking
@@ -325,13 +347,21 @@ class Written(NamedTuple):
     cost: float
 
 
-def write_answer(question: str, sources: list[Source], write: Writer) -> Written:
+def write_answer(
+    question: str, sources: list[Source], write: Writer, guess: str | None = None
+) -> Written:
     """Ask the model, and once more with the problems if a check fails."""
+    note = (
+        f"\n\nNo product is spelled like in the question. It probably means {guess}."
+        " If it is clearly about another product, evidence is unrelated."
+        if guess
+        else ""
+    )
     messages = [
         {"role": "system", "content": SYSTEM},
         {
             "role": "user",
-            "content": f"{format_sources(sources)}\n\nQuestion: {question}",
+            "content": f"{format_sources(sources)}\n\nQuestion: {question}{note}",
         },
     ]
     cost = 0.0
@@ -459,11 +489,18 @@ def ask(
     sources: list[Source] = []
     items: list[int] = []
     try:
-        embedding = embed_query(embedders, body.question)
-        sources, items = find_sources(session, body.question, embedding, body.item_id)
+        if body.item_id is None:
+            about = mentioned_items(session, body.question)
+        else:
+            about = Mentioned([body.item_id], body.question)
+        session.rollback()  # nor while the question is embedded
+        embedding = embed_query(embedders, about.search)
+        sources, items = find_sources(
+            session, about, embedding, only_item=body.item_id is not None
+        )
         session.rollback()  # no open transaction while the model writes
         if sources:
-            written = write_answer(body.question, sources, write)
+            written = write_answer(body.question, sources, write, about.guess)
         failed = False
     except Exception as exc:
         logger.warning("answer %s failed: %r", answer_id, exc)

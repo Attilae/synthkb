@@ -6,9 +6,9 @@ import { AskForm } from "@/components/ask-form";
 import { Faceplate } from "@/components/faceplate";
 import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
-import { type CatalogItem, filterItems } from "@/lib/catalog";
+import { type CatalogItem, closeItems, filterItems } from "@/lib/catalog";
 import { getCurrentUser } from "@/lib/session";
-import { itemKinds } from "@/lib/uploads";
+import { itemKinds, itemTitle } from "@/lib/uploads";
 
 export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals" };
 
@@ -66,6 +66,7 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const items = await aiGet<CatalogItem[]>(null, "/catalog");
   const found = filterItems(items ?? [], filter);
   const makers = [...new Set(items?.map(({ maker }) => maker))];
+  const close = found.length === 0 ? closeItems(items ?? [], filter.q) : [];
   const filtered = Boolean(filter.q || filter.kind || filter.maker);
 
   return (
@@ -131,6 +132,20 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                 </Link>
               )}
             </p>
+            {close.length > 0 && (
+              <p className="mb-4 text-lg">
+                Did you mean{" "}
+                {close.map((item, index) => (
+                  <span key={item.id}>
+                    {index > 0 && " or "}
+                    <Link href={`/items/${item.id}`} className={`${linkClass} font-semibold`}>
+                      {itemTitle(item)}
+                    </Link>
+                  </span>
+                ))}
+                ?
+              </p>
+            )}
             <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
               {found.map((item) => (
                 <li key={item.id} className="border-t border-line">

@@ -93,3 +93,28 @@ test("visitors get a clear answer for missing items and no access to the checks"
   await page.goto("/review/specs");
   await expect(page).toHaveURL("/sign-in");
 });
+
+test("an admin adds other names, and misspellings get a suggestion", async ({ page }) => {
+  const id = randomUUID().slice(0, 8).replace(/\d/g, "x");
+  const name = `Panel${id}`;
+  await publish(name, "Some text");
+  await makeAdmin(await signUp(page));
+  const link = page.getByRole("link", { name }).filter({ visible: true });
+  await expect(async () => {
+    await page.goto(`/?q=${name}`);
+    await expect(link).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+
+  await page.goto(`/?q=Pnael${id}`);
+  await expect(page.getByText("Did you mean")).toBeVisible();
+  await link.click();
+  await field(page, "Other names").fill(`nick${id}\n?`);
+  await page.getByRole("button", { name: "Save names" }).click();
+  await expect(page.getByText("each with a letter or digit")).toBeVisible();
+  await field(page, "Other names").fill(`nick${id}\n${name}`);
+  await page.getByRole("button", { name: "Save names" }).click();
+  await expect(page.getByText(`Also called nick${id}`)).toBeVisible();
+  await expect(field(page, "Other names")).toHaveValue(`nick${id}`);
+  await page.goto(`/?q=nick${id}`);
+  await expect(link).toBeVisible();
+});

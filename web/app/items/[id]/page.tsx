@@ -10,6 +10,7 @@ import { type ItemPage, sourcePage } from "@/lib/catalog";
 import { getCurrentUser } from "@/lib/session";
 import { type SpecField, specFields, type Specs, volts } from "@/lib/specs";
 import { itemKinds, itemTitle, languageName } from "@/lib/uploads";
+import { AliasForm } from "./alias-form";
 
 const getItem = cache(async (id: string): Promise<ItemPage | "missing" | null> => {
   if (!/^\d{1,15}$/.test(id)) return "missing";
@@ -72,6 +73,9 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
           <div className="min-w-0">
             <p className="text-lg font-semibold wrap-anywhere">{item.maker}</p>
             <h1 className="heading mt-1 text-5xl wrap-anywhere sm:text-7xl">{item.name}</h1>
+            {item.aliases.length > 0 && (
+              <p className="mt-3 wrap-anywhere">Also called {item.aliases.join(", ")}</p>
+            )}
             <p className="mt-5 max-w-[50ch] text-lg">
               {kindNames[item.kind]}.{" "}
               {specs
@@ -122,7 +126,7 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
         </div>
       )}
       <section aria-labelledby="manuals" className="mt-auto bg-[#f3f3f2]">
-        <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-end justify-between gap-6 px-6 py-8">
+        <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-start justify-between gap-6 px-6 py-8">
           <div className="min-w-0">
             <h2 id="manuals" className="heading text-2xl">
               {documents.length === 1 ? "Manual" : "Manuals"}
@@ -151,6 +155,7 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
               {specs ? "Correct the specs" : "Check the specs"}
             </Link>
           )}
+          {admin && <AliasForm itemId={item.id} aliases={item.aliases} />}
         </div>
       </section>
     </>

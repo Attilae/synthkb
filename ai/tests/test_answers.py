@@ -337,10 +337,27 @@ def test_an_items_name_does_not_drown_out_the_question(engine, add_manual) -> No
         chunk = Chunk(document_id=manual.id, position=1, page=89, text="It is heavy")
         session.add(chunk)
         session.commit()
-        sources, _ = answers.find_sources(
-            session, "How heavy is the Syntakt?", None, manual.item_id
-        )
-        assert [source.page for source in sources] == [89]
+
+        def pages(question: str) -> list[int]:
+            about = answers.Mentioned([manual.item_id], question)
+            sources, _ = answers.find_sources(session, about, None, only_item=True)
+            return [source.page for source in sources]
+
+        assert pages("How heavy is the Syntakt?") == [89]
         # With nothing but the name, there is still something to read.
-        sources, _ = answers.find_sources(session, "Syntakt?", None, manual.item_id)
-        assert [source.page for source in sources] == [6]
+        assert pages("Syntakt?") == [6]
+
+
+def test_a_misspelled_name_is_a_guess(client, engine, writer, add_manual) -> None:
+    manual = add_manual("Morphagene", "The cycle repeats.")
+    add_manual("Maths", "The cycle button.")
+    writer.drafts = [NOT_FOUND, NOT_FOUND]
+    created = ask(client, "Does the Morphagen cycle?").json()
+    page = view(client, created["id"]).json()
+    assert [item["id"] for item in page["items"]] == [manual.item_id]
+    sent = writer.sent[0][1]["content"]
+    assert "It probably means Make Noise Morphagene." in sent
+    assert "Maths" in sent  # the guess may be wrong, so others are searched too
+
+    ask(client, "Does Maths cycle like a Morphagen?")
+    assert "probably" not in writer.sent[1][1]["content"]
