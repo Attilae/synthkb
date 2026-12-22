@@ -116,6 +116,15 @@ def test_voyage_batches_and_keeps_order() -> None:
     assert sizes == [BATCH_SIZE, 2]
 
 
+def test_voyage_embeds_questions_as_queries() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert (body["input"], body["input_type"]) == (["rise time"], "query")
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0]}]})
+
+    assert voyage(handler).embed_query("rise time") == [1.0]
+
+
 def test_voyage_rejects_missing_embeddings() -> None:
     embedder = voyage(lambda _: httpx.Response(200, json={"data": []}))
     with pytest.raises(RuntimeError, match="one embedding per text"):

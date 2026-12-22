@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles; its home and admin pages are still placeholders. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket. The web app only calls it for the pending count on `/admin`.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles; its home and admin pages are still placeholders. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app only calls it for the pending count on `/admin`.
 
 ## Commands
 
@@ -56,7 +56,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
-- `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched, and queries must filter for that themselves.
+- `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
 - `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
@@ -73,7 +73,18 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
 - `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
-- `embed.py`: Voyage `voyage-4` with `input_type: "document"`. Search must embed questions with the same model family and `input_type: "query"`.
+- `embed.py`: Voyage `voyage-4` with `input_type: "document"`. Questions use `embed_query`, which sends `input_type: "query"`.
+
+### Search
+
+`GET /search?q=` (`search.py`, any signed-in user; optional `item_id` and `limit`) merges full-text and vector results with reciprocal rank fusion.
+
+- Everything runs in one SQL statement, so a document withdrawn mid-request cannot appear.
+- Full-text matches any word, not all of them, because full questions rarely satisfy an AND query.
+- `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
+- `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
+- If Voyage fails, search falls back to full-text and returns `degraded: true`.
+- Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
