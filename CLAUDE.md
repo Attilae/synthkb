@@ -34,9 +34,25 @@ pnpm test                         # vitest run
 pnpm vitest run lib/database.test.ts -t "test name"
 pnpm exec tsc --noEmit            # excludes *.test.ts
 TEST_DATABASE_URL=postgresql://synthkb:synthkb@localhost:5432/synthkb pnpm test   # also runs the auth tests
+
+# integration and e2e tests, against throwaway services on their own ports
+docker compose -f compose.test.yml up -d --wait     # from the root; `down` removes everything
+TEST_DATABASE_URL=postgresql://synthkb:synthkb@localhost:55432/synthkb TEST_S3_ENDPOINT_URL=http://localhost:58333 uv run pytest tests/test_integration.py   # in ai/
+pnpm exec playwright install --only-shell chromium  # in web/, once
+pnpm test:e2e                                       # in web/; builds the app and starts the API, worker and web server
 ```
 
-CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, type checking and `pnpm build` are not covered, so run them locally.
+CI (`.github/workflows/ci.yml`) runs the `ai`, `web`, `integration` and `e2e` jobs on every push to any branch. Lint is not covered, so run it locally.
+
+Branches: `develop` is the default. Branch features from it and merge them back; `main` is for releases.
+
+### Integration and e2e tests
+
+- `ai/tests/test_integration.py` runs upload, review, the real `kb worker --once` and search in one process against real Postgres and S3. It skips without `TEST_S3_ENDPOINT_URL`.
+- `web/e2e/` runs a browser against the production build, with the API and worker as separate processes (`ai/tests/e2e_services.py`). Steps that have no page yet call the AI service directly with a token from `lib/ai-token.ts`; replace them with page actions as pages are added.
+- Only Voyage and OpenAI are faked, in `ai/tests/fake_embeddings.py`. The real clients run against a mock transport.
+- All settings are in `web/e2e/env.ts`; `.env` is not used. The database is kept between local runs, so e2e tests must use unique names and compare counts with a starting value.
+- Next.js keeps the previous page hidden in the DOM. Find form fields with `field()` from `e2e/helpers.ts`, not `getByLabel`.
 
 ## Architecture
 
