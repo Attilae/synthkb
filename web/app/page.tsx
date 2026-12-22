@@ -125,6 +125,11 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                   Show all
                 </Link>
               )}
+              {found.length === 0 && (
+                <Link href="/requests" className={linkClass}>
+                  Request a manual
+                </Link>
+              )}
             </p>
             <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
               {found.map((item) => (

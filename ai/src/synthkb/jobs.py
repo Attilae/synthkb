@@ -32,6 +32,7 @@ from synthkb.models import (
     JobStatus,
 )
 from synthkb.parse import ParseError, parse_pdf
+from synthkb.requests import fulfil_matching
 from synthkb.search import published_chunks
 from synthkb.specs import ItemSpecs
 from synthkb.storage import Storage, document_key
@@ -178,6 +179,7 @@ def publish(session: Session, claim: Claim, chunks: list[Chunk]) -> None:
         session.execute(delete(Chunk).where(Chunk.document_id == document.id))
         session.add_all(chunks)
         document.status = DocumentStatus.PUBLISHED
+        fulfil_matching(session, document.item_id)
         job.status = JobStatus.SUCCEEDED
         job.error = None
         # Extraction costs money, so a rerun does not repeat it.

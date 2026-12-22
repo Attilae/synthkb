@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { aiGet } from "@/lib/ai-service";
 import type { CurrentUser } from "@/lib/session";
+import type { RequestBoard } from "@/lib/requests";
 import type { SpecsReview } from "@/lib/specs";
 import type { Submission, SubmissionStatus } from "@/lib/uploads";
 
@@ -10,17 +11,20 @@ export const reviewTabs: [SubmissionStatus, string][] = [
   ["rejected", "Rejected"],
 ];
 
+const titles = { specs: "Check specs", requests: "Review requests" };
+
 /** The title and tabs of the review pages, with how much is left to do. */
 export async function ReviewBar({
   user,
   current,
 }: {
   user: CurrentUser;
-  current: SubmissionStatus | "specs";
+  current: SubmissionStatus | "specs" | "requests";
 }) {
-  const [waiting, specs] = await Promise.all([
+  const [waiting, specs, requests] = await Promise.all([
     aiGet<{ submissions: Submission[] }>(user, "/submissions?limit=100"),
     aiGet<SpecsReview[]>(user, "/specs"),
+    aiGet<RequestBoard>(user, "/requests?limit=100"),
   ]);
   const count = (rows?: unknown[]) =>
     rows ? ` (${rows.length}${rows.length === 100 ? "+" : ""})` : "";
@@ -31,11 +35,16 @@ export async function ReviewBar({
       label: status === "pending_review" ? label + count(waiting?.submissions) : label,
     })),
     { key: "specs", href: "/review/specs", label: `Specs${count(specs ?? undefined)}` },
+    {
+      key: "requests",
+      href: "/review/requests",
+      label: `Requests${count(requests?.active.filter(({ status }) => status === "open"))}`,
+    },
   ];
   return (
     <div className="bg-foreground text-background">
       <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-6 py-4">
-        <h1 className="heading text-3xl">{current === "specs" ? "Check specs" : "Review uploads"}</h1>
+        <h1 className="heading text-3xl">{titles[current as keyof typeof titles] ?? "Review uploads"}</h1>
         <nav aria-label="Status" className="flex flex-wrap gap-2">
           {links.map(({ key, href, label }) => (
             <Link

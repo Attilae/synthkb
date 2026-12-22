@@ -15,6 +15,7 @@ from synthkb.extract import (
     InvalidSpecs,
     validate_extracted,
 )
+from synthkb.request_routes import router as requests_router
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
 
@@ -29,6 +30,7 @@ def create_app(
     app.include_router(answers_router)
     app.include_router(catalog_router)
     app.include_router(documents_router)
+    app.include_router(requests_router)
     app.include_router(search_router)
 
     @app.post("/extract-specs", response_model=ItemSpecs)

@@ -77,7 +77,7 @@ Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
-- `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
+- `Request.votes` is counted from `request_votes` when loaded; there is no stored total.
 - `chunks.embedding` holds Voyage vectors and `chunks.openai_embedding` OpenAI ones. The two can't be compared, so never query one column with the other provider's vector. Both are fixed at 1024 dimensions; another size needs a migration and re-embedding.
 
 Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftest.py`) run only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
@@ -128,6 +128,17 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (31 questions, 8 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
+### Requests
+
+`request_routes.py` has the routes for requesting missing manuals, voting and the admin review; `requests.py` has the matching that `jobs.py` also uses.
+
+- `GET /requests` is public and never says who asked or voted. Everything else needs a token. Users can add 10 requests in 24 hours; voting is not limited.
+- `match_key` decides what is the same product: letters, digits and `+` only, so "0-Coast" equals "0coast" but Tracker+ is not Tracker. The expression is in the generated column in `models.py` and in `requests.py`; change both, with a migration.
+- Every write to requests or votes, and `publish` in the worker, first takes the lock in `lock_requests`. That is what keeps merging, voting and publishing apart, so new writes must take it too.
+- Publishing a manual fulfils the requests that match its item's name or aliases, declined ones included. An admin links requests with other wording by hand. A withdrawn manual can be requested again.
+- Merging moves the votes, once per user, and `merged_into` is always one step long.
+- Voters are not notified: the app cannot send email yet, so `/requests` lists what was published.
+
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
 ## Manuals
@@ -142,7 +153,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
 - `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
-- `lib/answers.ts` mirrors the responses of `answers.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
+- `lib/answers.ts` mirrors the responses of `answers.py`, and `lib/requests.ts` those of `request_routes.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
 - `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
 - Uploads go through the route handler `app/api/uploads`, which streams the body; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` there is also the CSRF protection, so don't loosen it.
 - `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.

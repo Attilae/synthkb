@@ -47,6 +47,16 @@ def current_user(
 CurrentUser = Annotated[User, Depends(current_user)]
 
 
+def visitor_or_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> User | None:
+    """For public routes that show signed-in users more. A bad token is refused."""
+    return None if credentials is None else current_user(credentials)
+
+
+MaybeUser = Annotated[User | None, Depends(visitor_or_user)]
+
+
 def current_admin(user: CurrentUser) -> User:
     if user.role != "admin":
         raise HTTPException(status_code=403, detail={"error": "admin_only"})
