@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from synthkb.api import create_app
 from synthkb.database import get_session
-from synthkb.embed import voyage_from_env
+from synthkb.embed import embedders_from_env
 from synthkb.models import (
     EMBEDDING_DIMENSIONS,
     Chunk,
@@ -38,10 +38,21 @@ def embedder() -> FakeEmbedder:
 
 
 @pytest.fixture
-def offline(embedder, monkeypatch) -> TestClient:
+def fallback() -> FakeEmbedder:
+    """OpenAI. Down unless a test gives it a result."""
+    fake = FakeEmbedder()
+    fake.result = httpx.ConnectError("down")
+    return fake
+
+
+@pytest.fixture
+def offline(embedder, fallback, monkeypatch) -> TestClient:
     monkeypatch.setenv("AUTH_TOKEN_SECRET", SECRET)
     app = create_app(lambda: None)
-    app.dependency_overrides[voyage_from_env] = lambda: embedder
+    app.dependency_overrides[embedders_from_env] = lambda: {
+        "embedding": embedder,
+        "openai_embedding": fallback,
+    }
     app.dependency_overrides[get_session] = lambda: None
     return TestClient(app)
 
@@ -60,7 +71,7 @@ documents = 0
 
 
 def add(engine, name: str, *chunks, status=DocumentStatus.PUBLISHED) -> int:
-    """Store an item with one document. Each chunk is (text, embedding)."""
+    """Store an item with one document. Each chunk is (text, embedding, OpenAI's)."""
     global documents
     documents += 1
     with Session(engine) as session:
@@ -70,8 +81,14 @@ def add(engine, name: str, *chunks, status=DocumentStatus.PUBLISHED) -> int:
             uploaded_by="user_1",
             status=status,
             chunks=[
-                Chunk(position=n, page=n + 1, text=body, embedding=embedding)
-                for n, (body, embedding) in enumerate(chunks)
+                Chunk(
+                    position=n,
+                    page=n + 1,
+                    text=body,
+                    embedding=embedding,
+                    openai_embedding=openai[0] if openai else None,
+                )
+                for n, (body, embedding, *openai) in enumerate(chunks)
             ],
         )
         session.add(document)
@@ -194,6 +211,24 @@ def test_search_falls_back_to_text_when_embedding_fails(
     assert (texts(found), found["degraded"]) == (["envelope"], True)
 
 
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("slow"), RuntimeError("odd")])
+def test_openai_answers_when_voyage_fails(
+    client, engine, embedder, fallback, error
+) -> None:
+    # The same question points at a different chunk in each provider's vectors.
+    add(
+        engine,
+        "Maths",
+        ("voyage's", vector(1), vector(0, 1)),
+        ("openai's", vector(0, 1), vector(1)),
+        ("not embedded by openai", vector(1), None),
+    )
+    assert texts(find(client, "zzz"))[0] != "openai's"
+    embedder.result, fallback.result = error, vector(1)
+    found = find(client, "zzz")
+    assert (texts(found), found["degraded"]) == (["openai's", "voyage's"], False)
+
+
 def test_search_can_be_limited(client, engine) -> None:
     maths = add(engine, "Maths", ("envelope a", vector(1)), ("envelope b", vector(1)))
     add(engine, "Plaits", ("envelope c", vector(1)))
@@ -211,14 +246,15 @@ def test_odd_queries_do_not_fail(client, engine, q) -> None:
     assert texts(find(client, q)) == ["envelope"]  # by vector only
 
 
-def test_unpublished_neighbours_do_not_crowd_out_results(engine) -> None:
+@pytest.mark.parametrize("column", ["embedding", "openai_embedding"])
+def test_unpublished_neighbours_do_not_crowd_out_results(engine, column) -> None:
     pending = DocumentStatus.PENDING_REVIEW
-    near = [("draft", vector(1, n / 10_000)) for n in range(400)]
+    near = [("draft", *[vector(1, n / 10_000)] * 2) for n in range(400)]
     add(engine, "Draft", *near, status=pending)
-    add(engine, "Shown", ("public", vector(0.2, 1)))
+    add(engine, "Shown", ("public", *[vector(0.2, 1)] * 2))
     with Session(engine) as session:
         # Small tables are read in full; make Postgres use the vector index.
         for setting in ("enable_seqscan", "enable_sort", "enable_bitmapscan"):
             session.execute(text(f"SET LOCAL {setting} = off"))
-        found = search_chunks(session, "zzz", vector(1))
+        found = search_chunks(session, "zzz", (column, vector(1)))
     assert [result.text for result in found] == ["public"]

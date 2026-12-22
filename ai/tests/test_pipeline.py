@@ -11,7 +11,12 @@ from moto import mock_aws
 from pdfs import write_pdf
 from synthkb import parse
 from synthkb.chunk import MAX_CHARACTERS, OVERLAP, chunk_pages, split_text
-from synthkb.embed import BATCH_SIZE, VoyageEmbedder
+from synthkb.embed import (
+    BATCH_SIZE,
+    OpenAIEmbedder,
+    VoyageEmbedder,
+    embedders_from_env,
+)
 from synthkb.extract import ManualPage
 from synthkb.models import EMBEDDING_DIMENSIONS
 from synthkb.parse import ParseError, parse_pdf
@@ -129,3 +134,38 @@ def test_voyage_rejects_missing_embeddings() -> None:
     embedder = voyage(lambda _: httpx.Response(200, json={"data": []}))
     with pytest.raises(RuntimeError, match="one embedding per text"):
         embedder.embed_documents(["a"])
+
+
+def test_openai_batches_and_asks_for_our_dimensions() -> None:
+    sizes = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.url == "https://api.openai.com/v1/embeddings"
+        assert request.headers["authorization"] == "Bearer key"
+        assert body["dimensions"] == EMBEDDING_DIMENSIONS
+        assert "input_type" not in body
+        sizes.append(len(body["input"]))
+        rows = [
+            {"index": index, "embedding": [float(text)]}
+            for index, text in enumerate(body["input"])
+        ]
+        return httpx.Response(200, json={"data": rows[::-1]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    embedder = OpenAIEmbedder(client, "key")
+    texts = [str(number) for number in range(BATCH_SIZE + 2)]
+    assert embedder.embed_documents(texts) == [[float(text)] for text in texts]
+    assert sizes == [BATCH_SIZE, 2]
+    assert embedder.embed_query("7") == [7.0]
+
+
+def test_voyage_is_required_and_openai_is_optional(monkeypatch) -> None:
+    monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+    with pytest.raises(RuntimeError, match="VOYAGE_API_KEY"):
+        embedders_from_env.__wrapped__()
+    monkeypatch.setenv("VOYAGE_API_KEY", "key")
+    assert list(embedders_from_env.__wrapped__()) == ["embedding", "openai_embedding"]
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    assert list(embedders_from_env.__wrapped__()) == ["embedding"]

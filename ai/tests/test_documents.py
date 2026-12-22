@@ -16,11 +16,18 @@ from tokens import SECRET, auth
 from synthkb import documents, jobs
 from synthkb.api import create_app
 from synthkb.database import get_session
-from synthkb.jobs import MAX_ATTEMPTS, claim_job, publish, run_next_job
+from synthkb.jobs import (
+    MAX_ATTEMPTS,
+    claim_job,
+    fill_embeddings,
+    publish,
+    run_next_job,
+)
 from synthkb.models import (
     EMBEDDING_DIMENSIONS,
     Chunk,
     Document,
+    DocumentStatus,
     IngestionJob,
     Item,
     Submission,
@@ -49,6 +56,17 @@ class FakeEmbedder:
         if self.error:
             raise self.error
         return [[0.1] * EMBEDDING_DIMENSIONS for _ in texts]
+
+
+def voyage(error: Exception | None = None) -> dict:
+    return {"embedding": FakeEmbedder(error)}
+
+
+def both(voyage_error=None, openai_error=None) -> dict:
+    return {
+        "embedding": FakeEmbedder(voyage_error),
+        "openai_embedding": FakeEmbedder(openai_error),
+    }
 
 
 @pytest.fixture
@@ -383,36 +401,36 @@ def test_a_rejected_file_is_not_ingested_and_can_return(client, engine, pdf) -> 
 
 def test_the_job_publishes_cited_chunks(client, engine, storage, pdf) -> None:
     document_id = approved(client, pdf)
-    assert run_next_job(engine, storage, FakeEmbedder())
+    assert run_next_job(engine, storage, voyage())
     assert state(engine, document_id) == PUBLISHED
     assert job(engine).status == "succeeded"
-    assert not run_next_job(engine, storage, FakeEmbedder())
+    assert not run_next_job(engine, storage, voyage())
 
 
 def test_rerunning_creates_no_duplicates(client, engine, storage, pdf) -> None:
     document_id = approved(client, pdf)
-    run_next_job(engine, storage, FakeEmbedder())
+    run_next_job(engine, storage, voyage())
     for _ in range(2):
         assert rerun(client, document_id).status_code == 202
         assert rerun(client, document_id).json()["detail"]["error"] == "already_running"
         assert state(engine, document_id) == PUBLISHED  # searchable meanwhile
-        assert run_next_job(engine, storage, FakeEmbedder())
+        assert run_next_job(engine, storage, voyage())
         assert state(engine, document_id) == PUBLISHED
 
 
 def test_a_failed_rerun_keeps_the_published_chunks(client, engine, storage, pdf) -> None:
     document_id = approved(client, pdf)
-    run_next_job(engine, storage, FakeEmbedder())
+    run_next_job(engine, storage, voyage())
     rerun(client, document_id)
     storage.files = {key: b"changed" for key in storage.files}
-    run_next_job(engine, storage, FakeEmbedder())
+    run_next_job(engine, storage, voyage())
     assert job(engine).status == "failed"
     assert state(engine, document_id) == PUBLISHED
 
 
 def test_temporary_errors_are_retried_then_fail(client, engine, storage, pdf) -> None:
     document_id = approved(client, pdf)
-    broken = FakeEmbedder(httpx.ConnectError("down"))
+    broken = voyage(httpx.ConnectError("down"))
     for attempt in range(1, MAX_ATTEMPTS + 1):
         assert run_next_job(engine, storage, broken)
         assert job(engine).attempts == attempt
@@ -421,13 +439,13 @@ def test_temporary_errors_are_retried_then_fail(client, engine, storage, pdf) ->
     assert (job(engine).status, job(engine).error) == ("failed", "ConnectError: down")
     assert state(engine, document_id) == ("failed", [])
     assert rerun(client, document_id).status_code == 202
-    run_next_job(engine, storage, FakeEmbedder())
+    run_next_job(engine, storage, voyage())
     assert state(engine, document_id) == PUBLISHED
 
 
 def test_an_unreadable_file_fails_at_once(client, engine, storage) -> None:
     document_id = approved(client, b"%PDF-1.7 broken")
-    run_next_job(engine, storage, FakeEmbedder())
+    run_next_job(engine, storage, voyage())
     assert (job(engine).status, job(engine).attempts) == ("failed", 1)
     assert state(engine, document_id) == ("failed", [])
 
@@ -441,8 +459,8 @@ def test_a_crashed_worker_is_replaced_and_cannot_write(
     with Session(engine) as session:
         assert claim_job(session) is None  # the lease holds
     make_due(engine)
-    assert run_next_job(engine, storage, FakeEmbedder())
-    late = jobs.build_chunks(stale, storage, FakeEmbedder())
+    assert run_next_job(engine, storage, voyage())
+    late = jobs.build_chunks(stale, storage, voyage())
     with Session(engine) as session:
         publish(session, stale, late)
     assert state(engine, document_id) == PUBLISHED
@@ -476,10 +494,90 @@ def test_a_document_withdrawn_during_the_job_stays_hidden(
     document_id = approved(client, pdf)
     with Session(engine) as session:
         claim = claim_job(session)
-    chunks = jobs.build_chunks(claim, storage, FakeEmbedder())
+    chunks = jobs.build_chunks(claim, storage, voyage())
     with engine.begin() as connection:
         connection.execute(text("UPDATE documents SET status = 'withdrawn'"))
     with Session(engine) as session:
         publish(session, claim, chunks)
     assert state(engine, document_id) == ("withdrawn", [])
     assert job(engine).status == "failed"
+
+
+DOWN = httpx.ConnectError("down")
+REFUSED = httpx.HTTPStatusError(
+    "bad", request=httpx.Request("POST", "http://x"), response=httpx.Response(400)
+)
+
+
+def filled(engine) -> list[tuple[bool, bool]]:
+    """For each chunk, whether it has a Voyage and an OpenAI vector."""
+    with Session(engine) as session:
+        return [
+            (chunk.embedding is not None, chunk.openai_embedding is not None)
+            for chunk in session.scalars(select(Chunk).order_by(Chunk.position))
+        ]
+
+
+@pytest.mark.parametrize(
+    ("embedders", "expected"),
+    [
+        (both(), (True, True)),
+        (both(voyage_error=DOWN), (False, True)),
+        (both(voyage_error=REFUSED), (False, True)),
+        (both(openai_error=DOWN), (True, False)),
+    ],
+)
+def test_one_working_provider_is_enough_to_publish(
+    client, engine, storage, pdf, embedders, expected
+) -> None:
+    document_id = approved(client, pdf)
+    run_next_job(engine, storage, embedders)
+    assert state(engine, document_id) == PUBLISHED
+    assert set(filled(engine)) == {expected}
+
+
+@pytest.mark.parametrize(
+    ("embedders", "status"),
+    [
+        (both(DOWN, DOWN), "queued"),
+        (both(REFUSED, DOWN), "queued"),
+        (both(DOWN, REFUSED), "queued"),
+        (both(REFUSED, REFUSED), "failed"),
+    ],
+)
+def test_a_job_is_retried_if_any_provider_might_recover(
+    client, engine, storage, pdf, embedders, status
+) -> None:
+    approved(client, pdf)
+    run_next_job(engine, storage, embedders)
+    assert job(engine).status == status
+
+
+def test_missing_vectors_are_filled_in_later(
+    client, engine, storage, pdf, monkeypatch
+) -> None:
+    monkeypatch.setattr(jobs, "BATCH_SIZE", 1)
+    approved(client, pdf)
+    run_next_job(engine, storage, both(voyage_error=DOWN))
+    count = len(filled(engine))
+    assert count > 1
+    # Still down: stop after one try instead of trying every batch.
+    assert list(fill_embeddings(engine, both(voyage_error=DOWN))) == []
+    # Refused texts do not stop the batches after them.
+    assert len(list(fill_embeddings(engine, both(voyage_error=REFUSED)))) == count
+    assert set(filled(engine)) == {(False, True)}
+    assert len(list(fill_embeddings(engine, both()))) == count
+    assert set(filled(engine)) == {(True, True)}
+    assert list(fill_embeddings(engine, both())) == []
+
+
+def test_withdrawn_manuals_are_not_sent_to_a_provider(
+    client, engine, storage, pdf
+) -> None:
+    document_id = approved(client, pdf)
+    run_next_job(engine, storage, both(voyage_error=DOWN))
+    with Session(engine) as session:
+        session.get_one(Document, document_id).status = DocumentStatus.WITHDRAWN
+        session.commit()
+    assert list(fill_embeddings(engine, both())) == []
+    assert set(filled(engine)) == {(False, True)}

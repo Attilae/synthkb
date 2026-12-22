@@ -1,9 +1,7 @@
 """Hybrid search over published manuals: full-text and vector, merged by rank."""
 
-import logging
 from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, StringConstraints
 from sqlalchemy import (
@@ -21,7 +19,7 @@ from sqlalchemy.orm import Session, defer
 
 from synthkb.auth import CurrentUser
 from synthkb.database import get_session
-from synthkb.embed import QueryEmbedder, voyage_from_env
+from synthkb.embed import Embedders, embed_query, embedders_from_env
 from synthkb.models import Chunk, Document, DocumentStatus, Item, ItemKind
 
 # How many chunks each kind of search contributes before merging.
@@ -32,7 +30,6 @@ RRF_K = 60
 ENGLISH = literal_column("'english'::regconfig")
 WEIGHT_B = literal_column("'B'::\"char\"")
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -57,7 +54,7 @@ class SearchResult(BaseModel):
 
 class SearchResponse(BaseModel):
     results: list[SearchResult]
-    # True when embeddings were unavailable and only full-text search ran.
+    # True when no embedding provider answered and only full-text search ran.
     degraded: bool
 
 
@@ -98,11 +95,12 @@ def text_rank(words: ColumnElement) -> ColumnElement:
 def search_chunks(
     session: Session,
     question: str,
-    embedding: list[float] | None,
+    embedding: tuple[str, list[float]] | None,
     *,
     item_id: int | None = None,
     limit: int = 10,
 ) -> list[SearchResult]:
+    """`embedding` is the question's vector and the Chunk column to compare it with."""
     # The vector index is filtered after it is read. Without these, a query
     # close to many unpublished chunks could return too few published ones.
     session.execute(
@@ -131,10 +129,12 @@ def search_chunks(
         )
     ]
     if embedding is not None:
-        distance = Chunk.embedding.cosine_distance(embedding)
+        name, vector = embedding
+        column = getattr(Chunk, name)
+        distance = column.cosine_distance(vector)
         nearest = (
             published_chunks(Chunk.id, distance.label("distance"), item_id=item_id)
-            .where(Chunk.embedding.is_not(None))
+            .where(column.is_not(None))
             .order_by(distance)
             .limit(CANDIDATES)
             .cte("vector_matches")
@@ -158,7 +158,11 @@ def search_chunks(
         published_chunks(Chunk, Document, Item, fused.c.score, item_id=item_id)
         .join(Item, Item.id == Document.item_id)
         .join(fused, fused.c.id == Chunk.id)
-        .options(defer(Chunk.embedding), defer(Chunk.search_vector))
+        .options(
+            defer(Chunk.embedding),
+            defer(Chunk.openai_embedding),
+            defer(Chunk.search_vector),
+        )
         .order_by(fused.c.score.desc(), Chunk.id)
         .limit(limit)
     )
@@ -184,7 +188,7 @@ def search_chunks(
 def search(
     user: CurrentUser,
     session: Annotated[Session, Depends(get_session)],
-    embedder: Annotated[QueryEmbedder, Depends(voyage_from_env)],
+    embedders: Annotated[Embedders, Depends(embedders_from_env)],
     # Postgres text cannot hold NUL characters.
     q: Annotated[
         str,
@@ -195,11 +199,7 @@ def search(
     item_id: int | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> SearchResponse:
-    try:
-        embedding = embedder.embed_query(q)
-    except httpx.HTTPError as exc:
-        logger.warning("query embedding failed, using text search only: %r", exc)
-        embedding = None
+    embedding = embed_query(embedders, q)
     return SearchResponse(
         results=search_chunks(session, q, embedding, item_id=item_id, limit=limit),
         degraded=embedding is None,

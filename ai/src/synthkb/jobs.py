@@ -6,15 +6,20 @@ A document has at most one active job. A worker holds a job through a lease, and
 
 import hashlib
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 
-import httpx
-from sqlalchemy import Engine, and_, delete, func, or_, select
+from sqlalchemy import Engine, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from synthkb.chunk import chunk_pages
-from synthkb.embed import Embedder
+from synthkb.embed import (
+    BATCH_SIZE,
+    Embedders,
+    embed_documents,
+    is_invalid_request,
+)
 from synthkb.models import (
     Chunk,
     Document,
@@ -23,6 +28,7 @@ from synthkb.models import (
     JobStatus,
 )
 from synthkb.parse import ParseError, parse_pdf
+from synthkb.search import published_chunks
 from synthkb.storage import Storage, document_key
 
 MAX_ATTEMPTS = 3
@@ -113,21 +119,23 @@ def _held(session: Session, claim: Claim) -> tuple[IngestionJob, Document] | Non
     return job, session.get_one(Document, claim.document_id, with_for_update=True)
 
 
-def build_chunks(claim: Claim, storage: Storage, embedder: Embedder) -> list[Chunk]:
+def build_chunks(
+    claim: Claim, storage: Storage, embedders: Embedders
+) -> list[Chunk]:
     data = storage.get(document_key(claim.sha256))
     if hashlib.sha256(data).hexdigest() != claim.sha256:
         raise ParseError("stored file does not match its SHA-256")
     parts = chunk_pages(parse_pdf(data))
-    vectors = embedder.embed_documents([part.text for part in parts])
+    vectors = embed_documents(embedders, [part.text for part in parts])
     return [
         Chunk(
             document_id=claim.document_id,
             position=position,
             page=part.page,
             text=part.text,
-            embedding=vector,
+            **{column: rows[position] for column, rows in vectors.items()},
         )
-        for position, (part, vector) in enumerate(zip(parts, vectors, strict=True))
+        for position, part in enumerate(parts)
     ]
 
 
@@ -154,10 +162,8 @@ def record_failure(session: Session, claim: Claim, exc: Exception) -> None:
         return
     job, document = held
     error = f"{type(exc).__name__}: {exc}"[:500]
-    # Retrying cannot fix an unreadable file or a request Voyage calls invalid.
-    permanent = isinstance(exc, ParseError) or (
-        isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 400
-    )
+    # Retrying cannot fix an unreadable file or an invalid request.
+    permanent = isinstance(exc, ParseError) or is_invalid_request(exc)
     if permanent or claim.attempt >= MAX_ATTEMPTS:
         _fail(job, document, error)
     else:
@@ -167,14 +173,14 @@ def record_failure(session: Session, claim: Claim, exc: Exception) -> None:
     session.commit()
 
 
-def run_next_job(engine: Engine, storage: Storage, embedder: Embedder) -> bool:
+def run_next_job(engine: Engine, storage: Storage, embedders: Embedders) -> bool:
     """Run one job if one is due. No transaction is open during the slow part."""
     with Session(engine) as session:
         claim = claim_job(session)
     if claim is None:
         return False
     try:
-        chunks = build_chunks(claim, storage, embedder)
+        chunks = build_chunks(claim, storage, embedders)
         with Session(engine) as session:
             publish(session, claim, chunks)
         logger.info("job %s: finished with %s chunks", claim.job_id, len(chunks))
@@ -183,3 +189,45 @@ def run_next_job(engine: Engine, storage: Storage, embedder: Embedder) -> bool:
         with Session(engine) as session:
             record_failure(session, claim, exc)
     return True
+
+
+def fill_embeddings(engine: Engine, embedders: Embedders) -> Iterator[bool]:
+    """Embed published chunks that a provider missed, one batch per step.
+
+    Chunks lack a vector when the provider was down during ingestion, or was
+    added later. The caller can run waiting jobs between steps.
+    """
+    for name, embedder in embedders.items():
+        column = getattr(Chunk, name)
+        after = 0
+        while True:
+            with Session(engine) as session:
+                rows = session.execute(
+                    published_chunks(Chunk.id, Chunk.text)
+                    .where(column.is_(None), Chunk.id > after)
+                    .order_by(Chunk.id)
+                    .limit(BATCH_SIZE)
+                ).all()
+            if not rows:
+                break
+            after = rows[-1].id
+            try:
+                vectors = embedder.embed_documents([row.text for row in rows])
+                with Session(engine) as session:
+                    # A rerun may have replaced these chunks. Ids are never
+                    # reused, so that updates nothing.
+                    for row, vector in zip(rows, vectors, strict=True):
+                        session.execute(
+                            update(Chunk)
+                            .where(Chunk.id == row.id)
+                            .values({name: vector})
+                            .execution_options(synchronize_session=False)
+                        )
+                    session.commit()
+                logger.info("%s: filled in %s chunks", name, len(rows))
+            except Exception as exc:
+                logger.warning("%s: could not fill in chunks: %r", name, exc)
+                # Later batches may still work if only these texts were refused.
+                if not is_invalid_request(exc):
+                    break
+            yield True

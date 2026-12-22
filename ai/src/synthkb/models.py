@@ -191,7 +191,10 @@ class Chunk(Record, Base):
     page: Mapped[int]
     section: Mapped[str | None]
     text: Mapped[str]
+    # Voyage and OpenAI vectors cannot be compared, so each has its own column.
+    # Either is null until its provider has embedded the chunk.
     embedding: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    openai_embedding: Mapped[Any | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed(
@@ -214,6 +217,12 @@ class Chunk(Record, Base):
             "embedding",
             postgresql_using="hnsw",
             postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+        Index(
+            "ix_chunks_openai_embedding",
+            "openai_embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"openai_embedding": "vector_cosine_ops"},
         ),
     )
 
