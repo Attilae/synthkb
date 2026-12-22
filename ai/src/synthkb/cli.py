@@ -1,15 +1,21 @@
 import asyncio
 import logging
+import os
 import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from sqlalchemy import Engine
 
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
 from synthkb.inspect import inspect_pdf
 from synthkb.jobs import SpecsReader, fill_embeddings, run_next_job
+from synthkb.mail import mailer_from_env
+from synthkb.notices import send_next_notice
 from synthkb.openrouter import openrouter_from_env
 from synthkb.storage import storage_from_env
 
@@ -43,22 +49,38 @@ def specs_reader(runner: asyncio.Runner) -> SpecsReader | None:
     return lambda pages: runner.run(extractor.extract_specs(pages))
 
 
+def notice_sender(engine: Engine) -> Callable[[], bool]:
+    """Without settings for email, voters are not told."""
+    web_url = os.environ.get("WEB_URL")
+    try:
+        if not web_url:
+            raise RuntimeError("WEB_URL is not set")
+        mailer = mailer_from_env()
+    except RuntimeError as exc:
+        logging.warning("voters will not be emailed: %s", exc)
+        return lambda: False
+    return partial(send_next_notice, engine, mailer, web_url)
+
+
 @app.command()
 def worker(
     once: Annotated[
         bool, typer.Option("--once", help="Stop when no job is due.")
     ] = False,
 ) -> None:
-    """Publish approved documents, then extract their specs."""
+    """Publish approved documents, email voters, and extract specs."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     engine, storage, embedders = get_engine(), storage_from_env(), embedders_from_env()
     with asyncio.Runner() as runner:
         read_specs = specs_reader(runner)
+        send_notice = notice_sender(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
         while True:
             if run_next_job(engine, storage, embedders, read_specs):
+                continue
+            if send_notice():
                 continue
             if next(filling, False):
                 continue
