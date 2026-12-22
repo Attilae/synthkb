@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket. The web app does not call it yet.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles; its home and admin pages are still placeholders. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket. The web app only calls it for the pending count on `/admin`.
 
 ## Commands
 
@@ -25,12 +25,15 @@ uv run --env-file ../.env kb worker         # ingests approved documents; --once
 
 # web/ (pnpm; CI uses Node 22)
 pnpm install --frozen-lockfile
+pnpm exec auth migrate            # creates or updates the Better Auth tables
+pnpm exec auth create-admin --email you@example.com   # first admin
 pnpm dev
 pnpm build
 pnpm lint
 pnpm test                         # vitest run
 pnpm vitest run lib/database.test.ts -t "test name"
 pnpm exec tsc --noEmit            # excludes *.test.ts
+TEST_DATABASE_URL=postgresql://synthkb:synthkb@localhost:5432/synthkb pnpm test   # also runs the auth tests
 ```
 
 CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, type checking and `pnpm build` are not covered, so run them locally.
@@ -39,7 +42,7 @@ CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, 
 
 `web/` (Next.js App Router) and `ai/` (Python) are independent projects with their own lockfiles. They share no code; the Postgres database in `compose.yml` is their intended common point.
 
-**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it; the web app doesn't read it. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
+**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it, and `web/lib/auth.ts` does the same. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
 
 `POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
 
@@ -52,7 +55,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
-- Better Auth will keep its own tables in the same database. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
+- Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched, and queries must filter for that themselves.
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
@@ -65,7 +68,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 `POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default, oldest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private.
 
-- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. The web app is meant to sign it. `/extract-specs` does not check it yet.
+- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together. `/extract-specs` does not check it yet.
 - `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
 - `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
 - `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
@@ -81,6 +84,11 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 ## Web specifics
 
 @web/AGENTS.md
+
+- Env vars live in `web/.env` (copy `web/.env.example`). It is separate from the root `.env`, and `AUTH_TOKEN_SECRET` must be the same in both.
+- `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
+- Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
+- `lib/ai-service.ts` (`aiFetch`) is the only way to call the AI service. It signs a 60-second token for the current user.
 
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.
 - Tailwind v4 runs through the `@tailwindcss/turbopack` loader rule in `next.config.ts`, not PostCSS. Theme tokens live in `app/globals.css` (`@theme inline`); there is no Tailwind config file.
