@@ -96,8 +96,8 @@ async def main() -> None:
                 except Exception as exc:
                     return model, name, 0, [f"failed: {exc!r}"], 0, 0, 0
                 seconds = time.monotonic() - start
-            right, problems = score(EXPECTED[name], result.specs, manuals[name])
-            ranges = len(result.specs.cv_ranges or [])
+            right, problems = score(EXPECTED[name], result.output, manuals[name])
+            ranges = len(result.output.cv_ranges or [])
             return model, name, right, problems, seconds, result.cost or 0, ranges
 
         results = await asyncio.gather(

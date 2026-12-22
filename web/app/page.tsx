@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AskForm } from "@/components/ask-form";
 import { Faceplate } from "@/components/faceplate";
 import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { type CatalogItem, filterItems } from "@/lib/catalog";
+import { getCurrentUser } from "@/lib/session";
 import { itemKinds } from "@/lib/uploads";
 
 export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals" };
@@ -13,7 +15,18 @@ export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
     <main className="flex grow flex-col">
-      <Suspense fallback={<div className="min-h-72 grow bg-panel" />}>
+      <div className="bg-panel">
+        <div className="mx-auto w-full max-w-[1400px] px-6 pt-10 pb-9">
+          <h1 className="heading text-4xl sm:text-6xl">Ask the manual</h1>
+          <p className="mt-3 mb-6 max-w-[60ch] text-lg">
+            Answers come only from the makers&apos; manuals, with the page they are on.
+          </p>
+          <Suspense fallback={<div className="min-h-32" />}>
+            <Ask />
+          </Suspense>
+        </div>
+      </div>
+      <Suspense fallback={<div className="min-h-72 grow" />}>
         <Catalog searchParams={searchParams} />
       </Suspense>
       <section className="mt-auto bg-[#f3f3f2]">
@@ -34,6 +47,17 @@ export default function Home({ searchParams }: PageProps<"/">) {
   );
 }
 
+async function Ask() {
+  const user = await getCurrentUser();
+  return (
+    <AskForm
+      label="Your question"
+      signedIn={user !== null}
+      placeholder="How do I use Maths as an LFO?"
+    />
+  );
+}
+
 const one = (value: string | string[] | undefined) => (typeof value === "string" ? value : "");
 
 async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
@@ -46,14 +70,14 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
 
   return (
     <>
-      <div className="bg-panel">
-        <div className="mx-auto w-full max-w-[1400px] px-6 py-10">
-          <h1 className="heading text-4xl sm:text-5xl">Find your synth or module</h1>
+      <div className="border-b border-line">
+        <div className="mx-auto w-full max-w-[1400px] px-6 py-9">
+          <h2 className="heading text-3xl">Find your synth or module</h2>
           <Form
             action="/"
             // Shows the values of the address again after going back or clearing.
             key={JSON.stringify(filter)}
-            className="mt-7 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"
+            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"
           >
             <label className={fieldClass}>
               Name or maker

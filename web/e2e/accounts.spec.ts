@@ -14,7 +14,7 @@ test("a person signs up, signs out and signs in again", async ({ page }) => {
   await expect(page.getByText("Robin")).toBeVisible();
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Sign in" }).click();
   await field(page, "Email").fill(email);
   await field(page, "Password").fill("not the password");
   await page.getByRole("button", { name: "Sign in" }).click();
