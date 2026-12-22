@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app does not use search yet.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds. Signed-in users can ask questions on the home page and on item pages.
 
 ## Commands
 
@@ -71,7 +71,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs` and `answers`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -115,6 +115,19 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
+### Answers
+
+`POST /answers` (`answers.py`, any signed-in user) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
+
+- The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question. A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
+- Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
+- "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
+- `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count. The web app repeats the number in `lib/answers.ts`.
+- When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
+- `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
+- Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
+- `evals/compare_answers.py` scores models on `evals/questions.json` (31 questions, 8 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
+
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
 ## Manuals
@@ -129,6 +142,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
 - `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
+- `lib/answers.ts` mirrors the responses of `answers.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
 - `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
 - Uploads go through the route handler `app/api/uploads`, which streams the body; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` there is also the CSRF protection, so don't loosen it.
 - `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.

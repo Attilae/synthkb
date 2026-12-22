@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, type ReactNode, Suspense } from "react";
+import { AskForm } from "@/components/ask-form";
 import { Faceplate } from "@/components/faceplate";
 import { linkClass, outlineButtonClass } from "@/components/styles";
 import { tryAiFetch } from "@/lib/ai-service";
@@ -84,6 +85,11 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
               className="h-32 max-w-2/5 shrink-0 sm:h-64"
             />
           )}
+        </div>
+      </div>
+      <div className="border-b border-line">
+        <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
+          <AskForm label={`Ask about ${item.name}`} signedIn={user !== null} itemId={item.id} />
         </div>
       </div>
       {specs && (

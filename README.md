@@ -23,7 +23,7 @@ cd web && pnpm exec auth create-admin --email you@example.com
 cd web && pnpm dev
 ```
 
-Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Embeddings come from Voyage, with OpenAI as an optional fallback. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
+Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Signed-in users can ask questions, up to 30 a day: answers are written through OpenRouter from published manuals and checked specs only, and every statement shows its quote and page. Embeddings come from Voyage, with OpenAI as an optional fallback. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
 
 The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role.
 

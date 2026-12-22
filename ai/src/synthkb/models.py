@@ -70,6 +70,13 @@ class JobStatus(StrEnum):
     FAILED = "failed"
 
 
+class AnswerStatus(StrEnum):
+    PENDING = "pending"
+    ANSWERED = "answered"
+    NOT_FOUND = "not_found"
+    FAILED = "failed"
+
+
 class JobKind(StrEnum):
     INGEST = "ingest"
     SPECS = "specs"
@@ -308,6 +315,44 @@ class Submission(Record, Updated, Base):
         CheckConstraint(
             "status <> 'rejected' OR reason IS NOT NULL", name="rejection_has_reason"
         ),
+    )
+
+
+class Answer(Record, Base):
+    """A question and what the manuals say about it. Only its asker sees it."""
+
+    __tablename__ = "answers"
+
+    user_id: Mapped[str]
+    question: Mapped[str]
+    status: Mapped[AnswerStatus] = mapped_column(
+        text_enum(AnswerStatus, "status"), server_default=AnswerStatus.PENDING.value
+    )
+    title: Mapped[str | None]
+    # Dumped synthkb.answers.Point objects, checked against their sources.
+    points: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    # Not foreign keys: a rerun of a manual replaces its chunks.
+    cited_chunk_ids: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'")
+    )
+    # Items whose manuals were searched, for links when there is no answer.
+    item_ids: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'")
+    )
+    model: Mapped[str | None]
+    prompt_version: Mapped[int | None]
+    cost: Mapped[float | None]
+    latency_ms: Mapped[int | None]
+    helpful: Mapped[bool | None]
+
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'answered') = (title IS NOT NULL)", name="answered_has_title"
+        ),
+        # For counting someone's questions of the last day.
+        Index("ix_answers_user_id_created_at", "user_id", "created_at"),
     )
 
 

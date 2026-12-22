@@ -5,6 +5,7 @@ import re
 
 import httpx
 
+from synthkb.answers import Writer, openrouter_writer
 from synthkb.openrouter import OpenRouterExtractor
 
 FIELDS = {"hp": r"(\d+) ?HP", "current_plus_12v_ma": r"(\d+) ?mA"}
@@ -27,3 +28,27 @@ def fake_extractor() -> OpenRouterExtractor:
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     return OpenRouterExtractor(client, "fake", ["fake"])
+
+
+def fake_writer() -> Writer:
+    """Quotes the first source with a long word of the question, or finds nothing."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        text = json.loads(request.content)["messages"][1]["content"]
+        text, question = text.rsplit("Question: ", 1)
+        draft = {"answered": False, "title": "", "points": []}
+        for number, body in re.findall(
+            r'<source number="(\d+)".*?>\n(.*?)\n</source>', text, re.S
+        ):
+            if any(word in body for word in re.findall(r"\w{8,}", question)):
+                point = {
+                    "text": "The manual describes it",
+                    "citations": [{"source": int(number), "quote": body[:80]}],
+                }
+                draft = {"answered": True, "title": "Here it is", "points": [point]}
+                break
+        choice = {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}
+        return httpx.Response(200, json={"model": "fake", "choices": [choice]})
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return openrouter_writer(client, "fake", ["fake"])

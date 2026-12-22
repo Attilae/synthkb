@@ -77,3 +77,19 @@ export function pdf(text: string): string {
     `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`
   );
 }
+
+const admin = { method: "POST", headers: { "Content-Type": "application/json" } };
+
+/** Upload and approve through the AI service; manuals.spec.ts does it with the pages. */
+export async function publish(name: string, text: string): Promise<number> {
+  const uploaded = await ai("user", "/documents?source_url=https://example.com/manual.pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/pdf" },
+    body: pdf(`${name} ${text}`),
+  });
+  const { document_id, submission_id } = await uploaded.json();
+  const body = JSON.stringify({ new_item: { maker: "E2E", name, kind: "module" } });
+  const path = `/submissions/${submission_id}/approve`;
+  expect((await ai("admin", path, { ...admin, body })).status).toBe(200);
+  return document_id;
+}

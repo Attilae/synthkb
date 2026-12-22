@@ -1,10 +1,11 @@
-"""Spec extraction through OpenRouter, one API for models of many providers."""
+"""Structured output through OpenRouter, one API for models of many providers."""
 
 import os
 from functools import lru_cache
-from typing import Any, NamedTuple
+from typing import Any, Generic, NamedTuple, TypeVar
 
 import httpx
+from pydantic import BaseModel
 
 from synthkb.extract import ManualPage, format_pages
 from synthkb.specs import ItemSpecs
@@ -27,8 +28,11 @@ depth is millimetres. Current is milliamps. kind is synth, module, or other.
 cv_ranges is null when no CV voltage range is stated."""
 
 
-class Extraction(NamedTuple):
-    specs: ItemSpecs
+Output = TypeVar("Output", bound=BaseModel)
+
+
+class Reply(NamedTuple, Generic[Output]):
+    output: Output
     model: str
     cost: float | None
 
@@ -57,6 +61,55 @@ def strict_schema(node: Any) -> Any:
     return schema
 
 
+def chat_request(
+    api_key: str,
+    models: list[str],
+    messages: list[dict[str, str]],
+    output: type[BaseModel],
+) -> dict[str, Any]:
+    """Arguments for an httpx client's post."""
+    return {
+        "url": URL,
+        "headers": {"Authorization": f"Bearer {api_key}"},
+        "timeout": TIMEOUT_SECONDS,
+        "json": {
+            "models": models,
+            "max_tokens": MAX_TOKENS,
+            "reasoning": {"effort": "low"},
+            "messages": messages,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": output.__name__,
+                    "strict": True,
+                    "schema": strict_schema(output.model_json_schema()),
+                },
+            },
+            "provider": {
+                # Skip providers that would ignore the schema, or keep our data.
+                "require_parameters": True,
+                "data_collection": "deny",
+            },
+        },
+    }
+
+
+def read_reply(response: httpx.Response, output: type[Output]) -> Reply[Output]:
+    response.raise_for_status()
+    body = response.json()
+    # A model that fails midway is reported in the body of a 200.
+    if not body.get("choices"):
+        raise RuntimeError(f"OpenRouter returned an error: {body.get('error')}")
+    choice = body["choices"][0]
+    if choice["finish_reason"] != "stop":
+        raise RuntimeError(f"The model stopped early: {choice['finish_reason']}")
+    return Reply(
+        output=output.model_validate_json(choice["message"]["content"]),
+        model=body["model"],
+        cost=body.get("usage", {}).get("cost"),
+    )
+
+
 class OpenRouterExtractor:
     def __init__(
         self, client: httpx.AsyncClient, api_key: str, models: list[str]
@@ -66,57 +119,27 @@ class OpenRouterExtractor:
         self._models = models
 
     async def extract_specs(self, pages: list[ManualPage]) -> ItemSpecs:
-        return (await self.extract(pages)).specs
+        return (await self.extract(pages)).output
 
-    async def extract(self, pages: list[ManualPage]) -> Extraction:
-        response = await self._client.post(
-            URL,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            timeout=TIMEOUT_SECONDS,
-            json={
-                "models": self._models,
-                "max_tokens": MAX_TOKENS,
-                "reasoning": {"effort": "low"},
-                "messages": [
-                    {"role": "system", "content": SYSTEM},
-                    {"role": "user", "content": format_pages(pages)},
-                ],
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "ItemSpecs",
-                        "strict": True,
-                        "schema": strict_schema(ItemSpecs.model_json_schema()),
-                    },
-                },
-                "provider": {
-                    # Skip providers that would ignore the schema, or keep our data.
-                    "require_parameters": True,
-                    "data_collection": "deny",
-                },
-            },
-        )
-        response.raise_for_status()
-        body = response.json()
-        # A model that fails midway is reported in the body of a 200.
-        if not body.get("choices"):
-            raise RuntimeError(f"OpenRouter returned an error: {body.get('error')}")
-        choice = body["choices"][0]
-        if choice["finish_reason"] != "stop":
-            raise RuntimeError(f"The model stopped early: {choice['finish_reason']}")
-        return Extraction(
-            specs=ItemSpecs.model_validate_json(choice["message"]["content"]),
-            model=body["model"],
-            cost=body.get("usage", {}).get("cost"),
-        )
+    async def extract(self, pages: list[ManualPage]) -> Reply[ItemSpecs]:
+        messages = [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": format_pages(pages)},
+        ]
+        request = chat_request(self._api_key, self._models, messages, ItemSpecs)
+        return read_reply(await self._client.post(**request), ItemSpecs)
+
+
+def settings(variable: str, default: str) -> tuple[str, list[str]]:
+    """The API key, and the models named in this environment variable."""
+    api_key = os.environ.get("OPENROUTER_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
+    models = os.environ.get(variable) or default
+    return api_key, [name.strip() for name in models.split(",")]
 
 
 @lru_cache
 def openrouter_from_env() -> OpenRouterExtractor:
-    api_key = os.environ.get("OPENROUTER_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENROUTER_API_KEY is not set")
-    models = os.environ.get("OPENROUTER_MODELS") or DEFAULT_MODELS
-    return OpenRouterExtractor(
-        httpx.AsyncClient(), api_key, [name.strip() for name in models.split(",")]
-    )
+    api_key, models = settings("OPENROUTER_MODELS", DEFAULT_MODELS)
+    return OpenRouterExtractor(httpx.AsyncClient(), api_key, models)
