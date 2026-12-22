@@ -26,6 +26,7 @@ from synthkb.embed import Embedders, embed_query, embedders_from_env
 from synthkb.models import Answer, AnswerStatus, Document, DocumentStatus, Item
 from synthkb.names import corrected, plain
 from synthkb.openrouter import Reply, chat_request, read_reply, settings
+from synthkb.rerank import Reranker, best_first, reranker_from_env
 from synthkb.search import SearchResult, search_chunks
 from synthkb.specs import Cited, ItemSpecs
 
@@ -34,6 +35,9 @@ DEFAULT_MODELS = "openai/gpt-6-luna,mistralai/mistral-5-flash"
 PROMPT_VERSION = 3
 DAILY_QUESTIONS = 30
 PASSAGES = 15
+# How many search results the reranker picks those from. Search alone often leaves
+# the right page past the 30th place.
+CANDIDATES = 100
 MAX_ITEMS = 3
 # Manuals are copyrighted: show enough to prove a statement, not whole passages.
 MAX_QUOTE = 300
@@ -225,19 +229,35 @@ def find_sources(
     session: Session,
     about: Mentioned,
     embedding: tuple[str, list[float]] | None,
+    rerank: Reranker,
     only_item: bool = False,
 ) -> tuple[list[Source], list[int]]:
     """The sources for the model, and the items they are mainly about."""
     items, question, guess = about
-    results: list[SearchResult] = []
+    # What each search found, and how many passages to keep from it.
+    searches: list[tuple[list[SearchResult], int]] = []
     for each in items:
-        limit = max(4, PASSAGES // len(items))
         words = without_name(session, question, each)
-        results += search_chunks(session, words, embedding, item_id=each, limit=limit)
-    if not only_item:
+        candidates = CANDIDATES // len(items)
+        rows = search_chunks(session, words, embedding, item_id=each, limit=candidates)
+        searches.append((rows, max(4, PASSAGES // len(items))))
+    others: list[SearchResult] = []
+    if not only_item and (guess or not items):
+        rows = search_chunks(session, question, embedding, limit=CANDIDATES)
+        searches.append((rows, PASSAGES))
+    elif not only_item:
         # A name can also be an ordinary word, so look at the other manuals too.
-        limit = 3 if items and not guess else PASSAGES
-        results += search_chunks(session, question, embedding, limit=limit)
+        # Not reranked: that prefers another product's page that has the fact, and
+        # the model then took its unit for this product.
+        others = search_chunks(session, question, embedding, limit=3)
+    session.rollback()  # no open transaction while the reranker works
+    places = best_first(rerank, question, [row for rows, _ in searches for row in rows])
+    results: list[SearchResult] = []
+    for rows, keep in searches:
+        if places is not None:
+            rows = sorted(rows, key=lambda row: places[row.chunk_id])
+        results += rows[:keep]
+    results += others
     main = items or list(dict.fromkeys(row.item.id for row in results))[:2]
     passages = {
         row.chunk_id: Source(
@@ -289,6 +309,55 @@ def numbers(texts: Iterable[str]) -> set[str]:
     return {f"{float(number.replace(',', '.')):g}" for number in found}
 
 
+# Spellings of the same unit, so "20 mm" cannot be read out of "20HP".
+UNITS = {
+    spelling: unit
+    for unit, spellings in {
+        "HP": "hp",
+        "mm": "mm millimetre millimetres millimeter millimeters",
+        "cm": "cm centimetre centimetres centimeter centimeters",
+        "inches": "inch inches",
+        "V": "v vdc volt volts",
+        "mV": "mv millivolt millivolts",
+        "A": "amp amps ampere amperes",
+        "mA": "ma milliamp milliamps",
+        "W": "w watt watts",
+        "Hz": "hz hertz",
+        "kHz": "khz kilohertz",
+        "ms": "ms msec millisecond milliseconds",
+        "seconds": "s sec secs second seconds",
+        "minutes": "min mins minute minutes",
+        "hours": "h hr hrs hour hours",
+        "g": "g gram grams",
+        "kg": "kg kilogram kilograms",
+        "lbs": "lb lbs pound pounds",
+    }.items()
+    for spelling in spellings.split()
+}
+
+
+def units(texts: Iterable[str]) -> dict[str, set[str | None]]:
+    """The units each number is written with, None where it has none we know."""
+    found: dict[str, set[str | None]] = {}
+    pattern = r"(\d+(?:[.,]\d+)?)(?:[\s-]*([a-z]+))?"
+    for number, word in re.findall(pattern, "\n".join(texts).lower()):
+        value = f"{float(number.replace(',', '.')):g}"
+        found.setdefault(value, set()).add(UNITS.get(word))
+    return found
+
+
+def unproven(text: str, known: list[str]) -> str:
+    """Numbers in the text that the sources lack or give in another unit."""
+    problems = sorted(numbers([text]) - numbers(known))
+    given = units(known)
+    for number, stated in units([text]).items():
+        # Tables often put the unit in a heading, so a bare number proves any.
+        if number in given and None not in given[number]:
+            wrong = stated - given[number] - {None}
+            problems += [f"{number} {unit}" for unit in sorted(wrong)]
+    return ", ".join(problems)
+
+
 def check(draft: DraftAnswer, sources: list[Source], question: str) -> Checked:
     """Turn a draft into an answer, or say what is wrong with it."""
     problems: list[str] = []
@@ -323,9 +392,10 @@ def check(draft: DraftAnswer, sources: list[Source], question: str) -> Checked:
             problems.append(f"This point has no valid citation: {point.text!r}")
             continue
         known = [question, *(f"{source.item} {source.text}" for source in cited)]
-        if unknown := numbers([point.text]) - numbers(known):
-            listed = ", ".join(sorted(unknown))
-            problems.append(f"{listed} is not in the sources cited for: {point.text!r}")
+        if unknown := unproven(point.text, known):
+            problems.append(
+                f"{unknown} is not in the sources cited for: {point.text!r}"
+            )
             continue
         points.append(Point(text=point.text.strip(), citations=citations))
         used += cited
@@ -333,8 +403,8 @@ def check(draft: DraftAnswer, sources: list[Source], question: str) -> Checked:
     known = [question, *(f"{source.item} {source.text}" for source in used)]
     if not title:
         problems.append("The title is empty.")
-    elif unknown := numbers([title]) - numbers(known):
-        problems.append(f"{', '.join(sorted(unknown))} in the title is not cited.")
+    elif unknown := unproven(title, known):
+        problems.append(f"{unknown} in the title is not cited.")
     if problems or not points:
         raise Unsupported(" ".join(problems) or "There are no points.")
     chunk_ids = {source.chunk_id for source in used if source.chunk_id is not None}
@@ -479,6 +549,7 @@ def ask(
     user: CurrentUser,
     session: DatabaseSession,
     embedders: Annotated[Embedders, Depends(embedders_from_env)],
+    rerank: Annotated[Reranker, Depends(reranker_from_env)],
     write: Annotated[Writer, Depends(writer_from_env)],
 ) -> AnswerCreated:
     if body.item_id is not None and session.get(Item, body.item_id) is None:
@@ -496,7 +567,7 @@ def ask(
         session.rollback()  # nor while the question is embedded
         embedding = embed_query(embedders, about.search)
         sources, items = find_sources(
-            session, about, embedding, only_item=body.item_id is not None
+            session, about, embedding, rerank, only_item=body.item_id is not None
         )
         session.rollback()  # no open transaction while the model writes
         if sources:
