@@ -1,0 +1,36 @@
+# Throwaway services for the integration and e2e tests, apart from the ones in
+# compose.yml. Nothing is kept: `docker compose -f compose.test.yml down`.
+name: synthkb-test
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: synthkb
+      POSTGRES_PASSWORD: synthkb
+      POSTGRES_DB: synthkb
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the server that runs the init scripts only has a socket.
+      test: pg_isready -h 127.0.0.1 -U synthkb
+      interval: 1s
+      retries: 60
+
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    command: mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: synthkb
+      AWS_SECRET_ACCESS_KEY: synthkb-test
+      S3_BUCKET: synthkb
+    ports:
+      - "127.0.0.1:58333:8333"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: wget -q -O /dev/null http://127.0.0.1:8333/healthz
+      interval: 1s
+      retries: 60

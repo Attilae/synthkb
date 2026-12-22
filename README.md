@@ -27,4 +27,13 @@ cd web && pnpm dev
 
 The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role.
 
-`DATABASE_URL` for the local database is in `.env.example`. CI runs the Python and Next.js test suites.
+`DATABASE_URL` for the local database is in `.env.example`. CI runs all tests on every push to any branch.
+
+The integration and end-to-end tests use throwaway services, separate from the local ones:
+
+```console
+docker compose -f compose.test.yml up -d --wait
+cd ai && TEST_DATABASE_URL=postgresql://synthkb:synthkb@localhost:55432/synthkb TEST_S3_ENDPOINT_URL=http://localhost:58333 uv run pytest
+cd web && pnpm exec playwright install --only-shell chromium && pnpm test:e2e
+docker compose -f compose.test.yml down
+```

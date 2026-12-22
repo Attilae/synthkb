@@ -1,0 +1,79 @@
+import { randomUUID } from "node:crypto";
+import { test as base, expect, type Page } from "@playwright/test";
+import { Client } from "pg";
+import { signAiToken } from "../lib/ai-token";
+import type { Role } from "../lib/roles";
+import { aiUrl, authTokenSecret, databaseUrl } from "./env";
+
+process.env.AUTH_TOKEN_SECRET = authTokenSecret;
+
+export const password = "correct horse battery";
+
+/** Sign-ups are limited per address, so each test comes from its own. */
+export const test = base.extend({
+  extraHTTPHeaders: async ({}, provide) => {
+    const byte = () => 1 + Math.floor(Math.random() * 254);
+    await provide({ "X-Forwarded-For": `10.${byte()}.${byte()}.${byte()}` });
+  },
+});
+export { expect };
+
+/** Next.js keeps the previous page hidden in the DOM, so look at visible fields only. */
+export function field(page: Page, label: string) {
+  return page.getByLabel(label).filter({ visible: true });
+}
+
+/** Create an account through the form. Leaves the page signed in. */
+export async function signUp(page: Page, name = "Test Person") {
+  const email = `${randomUUID()}@example.com`;
+  await page.goto("/sign-up");
+  await field(page, "Name").fill(name);
+  await field(page, "Email").fill(email);
+  await field(page, "Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  return email;
+}
+
+/** There is no page for this yet; the first admin comes from the command line. */
+export async function makeAdmin(email: string) {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(`UPDATE "user" SET role = 'admin' WHERE email = $1`, [email]);
+  } finally {
+    await client.end();
+  }
+}
+
+/** Call the AI service as the web server would for a user with this role. */
+export async function ai(role: Role, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${await signAiToken({ id: `e2e-${role}`, role })}`);
+  return fetch(aiUrl + path, { ...init, headers });
+}
+
+/** A one-page PDF with this text. */
+export function pdf(text: string): string {
+  const stream = `BT /F1 12 Tf 40 150 Td (${text}) Tj ET`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] /Contents 4 0 R" +
+      " /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let file = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = file.length;
+    file += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  const start = file.length;
+  const size = objects.length + 1;
+  return (
+    `${file}xref\n0 ${size}\n0000000000 65535 f \n${offsets.join("")}` +
+    `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`
+  );
+}

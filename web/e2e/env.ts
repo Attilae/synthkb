@@ -1,0 +1,26 @@
+// The services in ../../compose.test.yml, and settings for the servers that
+// playwright.config.ts starts. None of this is read from .env, so the tests
+// cannot reach a development database.
+export const webUrl = "http://localhost:3100";
+export const aiPort = 8100;
+export const aiUrl = `http://127.0.0.1:${aiPort}`;
+export const databaseUrl = "postgresql://synthkb:synthkb@127.0.0.1:55432/synthkb";
+export const authTokenSecret = "e2e-only-token-secret-0123456789abcdef";
+
+export const webEnv = {
+  DATABASE_URL: databaseUrl,
+  BETTER_AUTH_SECRET: "e2e-only-session-secret-0123456789abcdef",
+  BETTER_AUTH_URL: webUrl,
+  AUTH_TOKEN_SECRET: authTokenSecret,
+  AI_SERVICE_URL: aiUrl,
+};
+
+export const aiEnv = {
+  DATABASE_URL: databaseUrl,
+  AUTH_TOKEN_SECRET: authTokenSecret,
+  S3_ENDPOINT_URL: "http://127.0.0.1:58333",
+  S3_BUCKET: "synthkb",
+  AWS_ACCESS_KEY_ID: "synthkb",
+  AWS_SECRET_ACCESS_KEY: "synthkb-test",
+  AWS_DEFAULT_REGION: "us-east-1",
+};
