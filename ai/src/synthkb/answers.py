@@ -30,7 +30,7 @@ from synthkb.specs import Cited, ItemSpecs
 
 DEFAULT_MODELS = "openai/gpt-6-luna,mistralai/mistral-5-flash"
 # Raise this with every change to SYSTEM, so saved answers can be compared.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 DAILY_QUESTIONS = 30
 PASSAGES = 10
 MAX_ITEMS = 3
@@ -40,11 +40,14 @@ MAX_QUOTE = 300
 SYSTEM = f"""You answer questions about synthesizers and Eurorack modules.
 Use only the numbered sources in the message. Never use other knowledge.
 
-- If the sources do not answer the question, set answered to false, title to ""
-  and points to []. Do this too when they only mention the subject, when they are
-  about another product, or when the message is not a question about equipment.
-- Silence is not an answer: if the sources do not mention a feature, that is
-  "not answered", never "no".
+- First set evidence:
+  - "stated": a source says the answer itself. A "no" is stated only if a source
+    denies it in words, such as "does not use the 5V rail".
+  - "absent": the sources never mention what is asked about. You would have to
+    conclude "no" from their silence, or from what the product is or has instead.
+  - "unrelated": they only touch the subject, are about another product, or the
+    message is not a question about equipment.
+- Unless evidence is "stated", set title to "" and points to [].
 - title: the direct answer in at most 10 words, without a full stop.
 - points: 1 to 4 short statements that explain it, in plain English. The first
   one must support the title. Do not repeat yourself.
@@ -82,7 +85,8 @@ class DraftPoint(BaseModel):
 class DraftAnswer(BaseModel):
     """What the model returns, before anything is checked."""
 
-    answered: bool
+    # Asked for first, so the model decides this before it writes an answer.
+    evidence: Literal["stated", "absent", "unrelated"]
     title: str
     points: list[DraftPoint]
 
@@ -150,6 +154,17 @@ def mentioned_items(session: Session, question: str) -> list[int]:
     return [item_id for _, item_id in sorted(found)[:MAX_ITEMS]]
 
 
+def without_name(session: Session, question: str, item_id: int) -> str:
+    """Leave out the item's name for a keyword search inside its own manual.
+
+    It is on most pages there, so it would drown out the words that matter.
+    """
+    item = session.get_one(Item, item_id)
+    names = set(plain(" ".join([item.name, *item.aliases])).split())
+    words = [word for word in question.split() if plain(word).strip() not in names]
+    return " ".join(words) or question
+
+
 def spec_sources(session: Session, item_ids: list[int]) -> list[Source]:
     rows = session.scalars(
         select(Item)
@@ -195,9 +210,8 @@ def find_sources(
     results: list[SearchResult] = []
     for each in items:
         limit = max(4, PASSAGES // len(items))
-        results += search_chunks(
-            session, question, embedding, item_id=each, limit=limit
-        )
+        words = without_name(session, question, each)
+        results += search_chunks(session, words, embedding, item_id=each, limit=limit)
     if item_id is None:
         # A name can also be an ordinary word, so look at the other manuals too.
         limit = 3 if items else PASSAGES
@@ -324,7 +338,7 @@ def write_answer(question: str, sources: list[Source], write: Writer) -> Written
     for attempt in (1, 2):
         reply = write(messages)
         cost += reply.cost or 0
-        if not reply.output.answered:
+        if reply.output.evidence != "stated":
             return Written(None, reply.model, cost)
         try:
             checked = check(reply.output, sources, question)
@@ -339,7 +353,7 @@ def write_answer(question: str, sources: list[Source], write: Writer) -> Written
                     "role": "user",
                     "content": f"Your answer was refused. {exc} Correct it, and"
                     " drop what the sources do not prove. If nothing is left, set"
-                    " answered to false.",
+                    " evidence to absent.",
                 },
             ]
     raise AssertionError("unreachable")
