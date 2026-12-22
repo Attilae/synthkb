@@ -12,6 +12,7 @@ The database password in `compose.yml` is for this local database only.
 
 ```console
 docker compose up -d
+cd ai && uv run alembic upgrade head
 cd ai && uv run pytest
 cd ai && uv run kb inspect ../manuals/modules/make-noise_maths.pdf
 cd ai && uv run --env-file ../.env uvicorn synthkb.main:app --reload

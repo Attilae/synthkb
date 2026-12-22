@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, and `POST /extract-specs`. There is no database client yet.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app is still a placeholder home page. The Python package has `kb inspect`, Pydantic `ItemSpecs`, and `POST /extract-specs`. SQLAlchemy models and Alembic migrations define the core tables, but no route uses the database yet.
 
 ## Commands
 
@@ -15,6 +15,9 @@ docker compose up -d              # Postgres 17 + pgvector on localhost:5432 (fr
 uv sync --locked --dev
 uv run pytest
 uv run pytest tests/test_database.py::test_name
+TEST_DATABASE_URL=postgresql://synthkb:synthkb@localhost:5432/synthkb uv run pytest   # also runs the schema tests
+uv run alembic upgrade head       # DATABASE_URL, or the local database
+uv run alembic revision --autogenerate -m "message"
 uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and set ANTHROPIC_API_KEY first
@@ -35,7 +38,7 @@ CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, 
 
 `web/` (Next.js App Router) and `ai/` (Python) are independent projects with their own lockfiles. They share no code; the Postgres database in `compose.yml` is their intended common point.
 
-**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. Nothing reads the `DATABASE_URL` environment variable yet. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. The tests never connect to Postgres and pass without Docker.
+**The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it for Alembic; the web app doesn't read it. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
 
 `POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
 
@@ -45,6 +48,17 @@ CI (`.github/workflows/ci.yml`) only runs the `ai` and `web` test suites. Lint, 
 - `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in Claude. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The Anthropic SDK validates against `ItemSpecs` itself, so malformed output from Claude surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
 
 Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `ANTHROPIC_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
+
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests` and `request_votes`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+
+- Better Auth will keep its own tables in the same database. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
+- `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched, and queries must filter for that themselves.
+- Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
+- `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
+- `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
+- Embeddings are fixed at 1024 dimensions; another size needs a migration and re-embedding.
+
+`ai/tests/test_models.py` runs its schema tests only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
