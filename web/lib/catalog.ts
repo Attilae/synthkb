@@ -14,6 +14,7 @@ export type PublishedManual = {
 };
 
 export type ItemPage = Item & {
+  aliases: string[];
   specs: Specs | null;
   specs_document_id: number | null;
   documents: PublishedManual[];
@@ -34,6 +35,51 @@ export function filterItems(items: CatalogItem[], { q, kind, maker }: CatalogFil
       words.every((word) => text.includes(word))
     );
   });
+}
+
+/** Letters to add, drop, change or swap to get from a to b, as in names.py. */
+function edits(a: string, b: string): number {
+  let previous: number[] = [];
+  let before: number[] = [];
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    [previous, before, row] = [before, row, [i]];
+    for (let j = 1; j <= b.length; j++) {
+      let cost = Math.min(
+        before[j] + 1,
+        row[j - 1] + 1,
+        before[j - 1] + Number(a[i - 1] !== b[j - 1]),
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        cost = Math.min(cost, previous[j - 2] + 1);
+      }
+      row.push(cost);
+    }
+  }
+  return row[b.length];
+}
+
+/** Items with a name close to what was typed, for when nothing matches. */
+export function closeItems(items: CatalogItem[], q: string): CatalogItem[] {
+  const compact = (text: string) => plain(text).replace(/\s/g, "");
+  const digits = (text: string) => (text.match(/\d+/g) ?? []).join(" ");
+  const typed = compact(q);
+  if (typed.length < 4) return [];
+  return items
+    .map((item) => {
+      const names = [item.name, ...item.aliases];
+      const distances = [...names, ...names.map((name) => `${item.maker} ${name}`), item.maker]
+        .map(compact)
+        .filter((name) => name.length >= 5 && digits(name) === digits(typed))
+        .map((name) => ({ distance: edits(typed, name), allowed: name.length < 9 ? 1 : 2 }))
+        .filter(({ distance, allowed }) => distance <= allowed)
+        .map(({ distance }) => distance);
+      return { item, distance: Math.min(...distances) };
+    })
+    .filter(({ distance }) => distance < Infinity)
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 3)
+    .map(({ item }) => item);
 }
 
 /** The cited page in the maker's own PDF, when the source link is one. */

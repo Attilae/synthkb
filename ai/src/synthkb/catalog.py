@@ -7,7 +7,7 @@ only show items with a published manual, and only specs an admin confirmed.
 from enum import StrEnum
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, exists, func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,6 +22,8 @@ from synthkb.models import (
     ItemKind,
     JobKind,
 )
+from synthkb.names import Name, plain
+from synthkb.requests import fulfil_matching, is_published
 from synthkb.specs import ItemSpecs
 
 router = APIRouter()
@@ -51,9 +53,14 @@ class ItemPage(BaseModel):
     maker: str
     name: str
     kind: ItemKind
+    aliases: list[str]
     specs: ItemSpecs | None
     specs_document_id: int | None
     documents: list[PublishedManual]
+
+
+class Aliases(BaseModel):
+    aliases: list[Name] = Field(max_length=20)
 
 
 class SpecsState(StrEnum):
@@ -122,6 +129,7 @@ def view_item(item_id: int, session: DatabaseSession) -> ItemPage:
         maker=item.maker,
         name=item.name,
         kind=item.kind,
+        aliases=item.aliases,
         specs=specs,
         specs_document_id=item.specs_document_id if specs else None,
         documents=[PublishedManual.model_validate(row) for row in documents],
@@ -238,3 +246,26 @@ def extract_again(
         raise error(409, "already_running")
     session.add(IngestionJob(document_id=document.id, kind=JobKind.SPECS))
     session.commit()
+
+
+@router.put("/items/{item_id}/aliases")
+def set_aliases(
+    item_id: int, body: Aliases, admin: CurrentAdmin, session: DatabaseSession
+) -> Aliases:
+    """Replace the other names. Two items may share one: "Model D" is made by two."""
+    item = session.get(Item, item_id, with_for_update=True)
+    if item is None:
+        raise error(404, "item_not_found")
+    seen = {plain(item.name)}
+    aliases = []
+    for alias in body.aliases:
+        if plain(alias) not in seen:
+            seen.add(plain(alias))
+            aliases.append(alias)
+    item.aliases = aliases
+    session.flush()
+    # Someone may have requested it by a name we did not know.
+    if session.scalar(select(is_published(item_id))):
+        fulfil_matching(session, item_id)
+    session.commit()
+    return Aliases(aliases=aliases)

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from synthkb.answers import (
     Unsupported,
     find_sources,
+    mentioned_items,
     openrouter_writer,
     write_answer,
 )
@@ -100,9 +101,11 @@ def main() -> None:
     found: list = []
     recall = {"asked": 0, "found": 0, "text only": 0}
     for row in QUESTIONS:
-        embedding = embed_query(embedders, row["question"])
         with Session(engine) as session:
-            sources, _ = find_sources(session, row["question"], embedding, None)
+            about = mentioned_items(session, row["question"])
+        embedding = embed_query(embedders, about.search)
+        with Session(engine) as session:
+            sources, _ = find_sources(session, about, embedding)
         recall["text only"] += embedding is None
         if "pages" in row:
             document_id = documents[row["manual"]]
@@ -111,7 +114,7 @@ def main() -> None:
                 source.document_id == document_id and source.page in row["pages"]
                 for source in sources
             )
-        found.append((row, sources))
+        found.append((row, sources, about.guess))
     print(f"retrieval: {recall}")
 
     client = httpx.Client()
@@ -119,10 +122,10 @@ def main() -> None:
         write = openrouter_writer(client, os.environ["OPENROUTER_API_KEY"], [model])
 
         def answer(job, write=write):
-            row, sources = job
+            row, sources, guess = job
             start = time.monotonic()
             try:
-                written = write_answer(row["question"], sources, write)
+                written = write_answer(row["question"], sources, write, guess)
                 problem = judge(row, written, documents.get(row.get("manual")))
                 cost = written.cost
             except Unsupported as exc:

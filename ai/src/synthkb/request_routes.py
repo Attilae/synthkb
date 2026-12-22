@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Query
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from synthkb.auth import CurrentAdmin, CurrentUser, MaybeUser
 from synthkb.documents import DatabaseSession, Rejection, error
 from synthkb.models import Item, Request, RequestStatus, RequestVote
+from synthkb.names import Name
 from synthkb.requests import (
     ACTIVE,
     is_published,
@@ -24,25 +25,6 @@ DAILY_REQUESTS = 10
 CLOSED_SHOWN = 20
 
 router = APIRouter()
-
-
-def has_letters(text: str) -> str:
-    """Names of only punctuation would all count as the same request."""
-    if not any(character.isalnum() for character in text):
-        raise ValueError("needs a letter or digit")
-    return text
-
-
-Name = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-        max_length=100,
-        pattern=r"^[^\x00-\x1f\x7f]+$",
-    ),
-    AfterValidator(has_letters),
-]
 
 
 class NewRequest(BaseModel):

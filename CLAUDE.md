@@ -101,6 +101,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 - A model's draft goes to `documents.extracted_specs`. `items.specs` only ever holds specs an admin confirmed; a CHECK requires `specs`, `specs_verified_by` and `specs_document_id` together. Never write a draft to `items`.
 - `GET /catalog` and `GET /catalog/{id}` need no token, because visitors may browse. They must only show items with a published document, and never user ids. Specs disappear when the manual they cite is no longer published.
+- Admins edit `items.aliases` on the item page. Saving also fulfils requests made under a new alias. Two items may share an alias.
 - Page numbers in specs count PDF pages of `specs_document_id`, not printed page numbers.
 - `web/lib/specs.ts` mirrors `ItemSpecs` without `maker`, `name` and `kind`, which belong to the item. A new spec field must be added there, in `specFields`, and in `specs.py`.
 
@@ -122,12 +123,13 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question. A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
 - Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
 - Real quotes can still be used to argue "no" from silence, which `check` cannot see. So the model must first classify its `evidence`, and only `stated` becomes an answer.
+- `names.py` recognises item names. A misspelled one only counts when no name in the question is spelled right; then the search uses the right spelling, all manuals are searched as well, and the model is told it is a guess. Digits must match, so mk3 is never taken for mk4. `closeItems` in `web/lib/catalog.ts` does the same for the home page.
 - "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
 - `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count. The web app repeats the number in `lib/answers.ts`.
 - When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
 - `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
-- `evals/compare_answers.py` scores models on `evals/questions.json` (37 questions, 12 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
+- `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
 ### Requests
 
