@@ -370,6 +370,19 @@ class Request(Record, Updated, Base):
         ForeignKey("requests.id"), index=True
     )
     requested_by: Mapped[str] = mapped_column(index=True)
+    # What fulfilled it.
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), index=True)
+    # Why it was declined.
+    reason: Mapped[str | None]
+    reviewed_by: Mapped[str | None]
+    # Equal for "0-Coast" and "0coast". A plus stays: Tracker+ is not Tracker.
+    # requests.match_key() is the same expression.
+    match_key: Mapped[str] = mapped_column(
+        Computed(
+            r"regexp_replace(lower(maker || ' ' || name), '[^\w+]|_', '', 'g')",
+            persisted=True,
+        )
+    )
 
     voters: Mapped[list["RequestVote"]] = relationship(
         back_populates="request", cascade="all, delete-orphan", passive_deletes=True
@@ -381,6 +394,18 @@ class Request(Record, Updated, Base):
             name="duplicate_is_merged",
         ),
         CheckConstraint("merged_into <> id", name="not_merged_into_itself"),
+        CheckConstraint(
+            "(status = 'fulfilled') = (item_id IS NOT NULL)", name="fulfilled_by_item"
+        ),
+        CheckConstraint(
+            "(status = 'declined') = (reason IS NOT NULL)", name="declined_has_reason"
+        ),
+        Index(
+            "uq_requests_match_key_active",
+            "match_key",
+            unique=True,
+            postgresql_where=text("status IN ('open', 'accepted')"),
+        ),
     )
 
 

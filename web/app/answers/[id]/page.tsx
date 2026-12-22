@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AskForm } from "@/components/ask-form";
-import { linkClass, outlineButtonClass } from "@/components/styles";
+import { buttonClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { tryAiFetch } from "@/lib/ai-service";
 import type { Answer } from "@/lib/answers";
 import { sourcePage } from "@/lib/catalog";
@@ -132,12 +132,17 @@ function Unanswered({ answer }: { answer: Answer }) {
           Is something missing?
         </h2>
         <p className="mt-3 mb-5">
-          If you have the manual that covers this, upload it. An admin checks it before it can be
-          searched.
+          Ask for the manual that covers this, or upload it if you have it. An admin checks every
+          upload before it can be searched.
         </p>
-        <Link href="/upload" className={outlineButtonClass}>
-          Upload a manual
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/requests" className={buttonClass}>
+            Request a manual
+          </Link>
+          <Link href="/upload" className={outlineButtonClass}>
+            Upload one
+          </Link>
+        </div>
         {answer.items.length > 0 && (
           <p className="mt-6 border-t border-line pt-5">
             Or look through what we do have:{" "}
