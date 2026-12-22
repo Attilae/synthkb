@@ -1,0 +1,54 @@
+import Link from "next/link";
+import { aiGet } from "@/lib/ai-service";
+import type { CurrentUser } from "@/lib/session";
+import type { SpecsReview } from "@/lib/specs";
+import type { Submission, SubmissionStatus } from "@/lib/uploads";
+
+export const reviewTabs: [SubmissionStatus, string][] = [
+  ["pending_review", "Waiting"],
+  ["approved", "Approved"],
+  ["rejected", "Rejected"],
+];
+
+/** The title and tabs of the review pages, with how much is left to do. */
+export async function ReviewBar({
+  user,
+  current,
+}: {
+  user: CurrentUser;
+  current: SubmissionStatus | "specs";
+}) {
+  const [waiting, specs] = await Promise.all([
+    aiGet<{ submissions: Submission[] }>(user, "/submissions?limit=100"),
+    aiGet<SpecsReview[]>(user, "/specs"),
+  ]);
+  const count = (rows?: unknown[]) =>
+    rows ? ` (${rows.length}${rows.length === 100 ? "+" : ""})` : "";
+  const links = [
+    ...reviewTabs.map(([status, label]) => ({
+      key: status,
+      href: `/review?status=${status}`,
+      label: status === "pending_review" ? label + count(waiting?.submissions) : label,
+    })),
+    { key: "specs", href: "/review/specs", label: `Specs${count(specs ?? undefined)}` },
+  ];
+  return (
+    <div className="bg-foreground text-background">
+      <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-6 py-4">
+        <h1 className="heading text-3xl">{current === "specs" ? "Check specs" : "Review uploads"}</h1>
+        <nav aria-label="Status" className="flex flex-wrap gap-2">
+          {links.map(({ key, href, label }) => (
+            <Link
+              key={key}
+              href={href}
+              aria-current={key === current ? "page" : undefined}
+              className="inline-flex min-h-11 items-center rounded-md border-[1.5px] border-[#8b8f96] px-4 text-[15px] font-semibold aria-[current=page]:border-panel aria-[current=page]:bg-panel aria-[current=page]:text-foreground"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+    </div>
+  );
+}

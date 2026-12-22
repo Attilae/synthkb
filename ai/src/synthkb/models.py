@@ -70,6 +70,11 @@ class JobStatus(StrEnum):
     FAILED = "failed"
 
 
+class JobKind(StrEnum):
+    INGEST = "ingest"
+    SPECS = "specs"
+
+
 def text_enum(enum: type[StrEnum], name: str) -> Enum:
     """Store enum values as text with a CHECK, not a native Postgres enum."""
     return Enum(
@@ -123,16 +128,25 @@ class Item(Record, Updated, Base):
     aliases: Mapped[list[str]] = mapped_column(
         ARRAY(Text), server_default=text("'{}'")
     )
-    # A dumped synthkb.specs.ItemSpecs.
+    # A dumped synthkb.specs.ItemSpecs. Always confirmed by an admin: what a model
+    # extracted stays in Document.extracted_specs until then.
     specs: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     specs_verified_by: Mapped[str | None]
+    # The manual that the page numbers in `specs` refer to.
+    specs_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "documents.id", name="fk_items_specs_document_id_documents", use_alter=True
+        )
+    )
 
-    documents: Mapped[list["Document"]] = relationship(back_populates="item")
+    documents: Mapped[list["Document"]] = relationship(
+        back_populates="item", foreign_keys="Document.item_id"
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "specs_verified_by IS NULL OR specs IS NOT NULL",
-            name="verified_specs_exist",
+            "num_nulls(specs, specs_verified_by, specs_document_id) IN (0, 3)",
+            name="specs_are_verified",
         ),
         Index(
             "uq_items_maker_name", text("lower(maker)"), text("lower(name)"), unique=True
@@ -160,8 +174,16 @@ class Document(Record, Updated, Base):
     source_url: Mapped[str | None]
     rights_note: Mapped[str | None]
     uploaded_by: Mapped[str]
+    # A model's unchecked reading of the manual, for an admin to confirm.
+    extracted_specs: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
+    # Set once an admin has confirmed these specs or decided not to use them.
+    specs_reviewed_by: Mapped[str | None]
 
-    item: Mapped[Item | None] = relationship(back_populates="documents")
+    item: Mapped[Item | None] = relationship(
+        back_populates="documents", foreign_keys=[item_id]
+    )
     chunks: Mapped[list["Chunk"]] = relationship(
         back_populates="document", cascade="all, delete-orphan", passive_deletes=True
     )
@@ -230,12 +252,15 @@ class Chunk(Record, Base):
 
 
 class IngestionJob(Record, Updated, Base):
-    """One request to parse, chunk, embed and publish a document."""
+    """One request to publish a document, or to extract specs from a published one."""
 
     __tablename__ = "ingestion_jobs"
 
     document_id: Mapped[int] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[JobKind] = mapped_column(
+        text_enum(JobKind, "kind"), server_default=JobKind.INGEST.value
     )
     status: Mapped[JobStatus] = mapped_column(
         text_enum(JobStatus, "status"), server_default=JobStatus.QUEUED.value
@@ -253,6 +278,7 @@ class IngestionJob(Record, Updated, Base):
         Index(
             "uq_ingestion_jobs_document_id_active",
             "document_id",
+            "kind",
             unique=True,
             postgresql_where=text("status IN ('queued', 'running')"),
         ),

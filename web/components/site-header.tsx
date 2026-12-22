@@ -14,6 +14,10 @@ export function SiteHeader() {
         Synth KB
       </Link>
       <nav aria-label="Main" className="flex min-h-11 flex-wrap items-center gap-x-5">
+        {/* The path is unknown while a dynamic route is prerendered. */}
+        <Suspense>
+          <NavLink href="/">Browse</NavLink>
+        </Suspense>
         <Suspense>
           <Account />
         </Suspense>

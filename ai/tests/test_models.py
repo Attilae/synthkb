@@ -109,7 +109,8 @@ def test_downgrade_removes_the_tables_and_upgrade_restores_them(migrated) -> Non
 def test_a_published_manual_round_trips(session: Session) -> None:
     specs = ItemSpecs(hp=Cited(value=20, page=3))
     document = make_document(
-        item=make_item(aliases=["MATHS"], specs=specs.model_dump(mode="json")),
+        item=make_item(aliases=["MATHS"]),
+        extracted_specs=specs.model_dump(mode="json"),
         status=DocumentStatus.PUBLISHED,
         chunks=[
             Chunk(
@@ -126,7 +127,7 @@ def test_a_published_manual_round_trips(session: Session) -> None:
     session.flush()
     session.expire_all()
 
-    assert ItemSpecs.model_validate(document.item.specs) == specs
+    assert ItemSpecs.model_validate(document.extracted_specs) == specs
     assert document.item.aliases == ["MATHS"]
     assert document.submissions[0].status is SubmissionStatus.PENDING_REVIEW
     assert len(document.chunks[0].embedding) == EMBEDDING_DIMENSIONS
@@ -160,11 +161,11 @@ def test_items_are_unique_ignoring_case(session: Session) -> None:
     )
 
 
-def test_verified_specs_must_exist(session: Session) -> None:
+def test_specs_are_never_stored_unverified(session: Session) -> None:
     assert_rejected(
         session,
-        "ck_items_verified_specs_exist",
-        make_item(specs=None, specs_verified_by="admin_1"),
+        "ck_items_specs_are_verified",
+        make_item(specs={}),
     )
 
 

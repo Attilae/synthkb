@@ -1,7 +1,7 @@
 import { expect, field, makeAdmin, password, signUp, test } from "./helpers";
 
 test("a visitor is sent to sign in", async ({ page }) => {
-  for (const path of ["/upload", "/review"]) {
+  for (const path of ["/upload", "/review", "/review/specs"]) {
     await page.goto(path);
     await expect(page).toHaveURL("/sign-in");
   }

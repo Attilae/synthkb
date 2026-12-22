@@ -1,19 +1,134 @@
+import type { Metadata } from "next";
+import Form from "next/form";
 import Link from "next/link";
-import { outlineButtonClass } from "@/components/styles";
+import { Suspense } from "react";
+import { Faceplate } from "@/components/faceplate";
+import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
+import { aiGet } from "@/lib/ai-service";
+import { type CatalogItem, filterItems } from "@/lib/catalog";
+import { itemKinds } from "@/lib/uploads";
 
-export default function Home() {
+export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals" };
+
+export default function Home({ searchParams }: PageProps<"/">) {
   return (
-    <main className="bg-panel">
-      <div className="mx-auto flex w-full max-w-[1400px] flex-col items-start gap-5 px-6 py-16">
-        <h1 className="heading text-5xl">Synth KB</h1>
-        <p className="max-w-[60ch] text-lg">
-          A reviewed knowledge base for synthesizers and Eurorack modules. Asking questions comes
-          next; for now you can add manuals.
-        </p>
-        <Link href="/upload" className={outlineButtonClass}>
-          Upload a manual
-        </Link>
-      </div>
+    <main className="flex grow flex-col">
+      <Suspense fallback={<div className="min-h-72 grow bg-panel" />}>
+        <Catalog searchParams={searchParams} />
+      </Suspense>
+      <section className="mt-auto bg-[#f3f3f2]">
+        <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-5 px-6 py-8">
+          <div>
+            <h2 className="heading text-2xl">Have a manual we don&apos;t?</h2>
+            <p className="mt-2 max-w-[55ch]">
+              Upload the PDF. An admin checks it before anyone can search it, and the file itself
+              stays private.
+            </p>
+          </div>
+          <Link href="/upload" className={outlineButtonClass}>
+            Upload a manual
+          </Link>
+        </div>
+      </section>
     </main>
+  );
+}
+
+const one = (value: string | string[] | undefined) => (typeof value === "string" ? value : "");
+
+async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
+  const params = await searchParams;
+  const filter = { q: one(params.q), kind: one(params.kind), maker: one(params.maker) };
+  const items = await aiGet<CatalogItem[]>(null, "/catalog");
+  const found = filterItems(items ?? [], filter);
+  const makers = [...new Set(items?.map(({ maker }) => maker))];
+  const filtered = Boolean(filter.q || filter.kind || filter.maker);
+
+  return (
+    <>
+      <div className="bg-panel">
+        <div className="mx-auto w-full max-w-[1400px] px-6 py-10">
+          <h1 className="heading text-4xl sm:text-5xl">Find your synth or module</h1>
+          <Form
+            action="/"
+            // Shows the values of the address again after going back or clearing.
+            key={JSON.stringify(filter)}
+            className="mt-7 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"
+          >
+            <label className={fieldClass}>
+              Name or maker
+              <input name="q" type="search" defaultValue={filter.q} className={inputClass} />
+            </label>
+            <label className={fieldClass}>
+              Kind
+              <select name="kind" defaultValue={filter.kind} className={inputClass}>
+                <option value="">Any kind</option>
+                {Object.entries(itemKinds).map(([kind, label]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={fieldClass}>
+              Maker
+              <select name="maker" defaultValue={filter.maker} className={inputClass}>
+                <option value="">Any maker</option>
+                {makers.map((maker) => (
+                  <option key={maker}>{maker}</option>
+                ))}
+              </select>
+            </label>
+            <button type="submit" className={buttonClass}>
+              Find
+            </button>
+          </Form>
+        </div>
+      </div>
+      <section aria-label="Items" className="mx-auto w-full max-w-[1400px] px-6 py-8">
+        {!items ? (
+          <p role="alert">The list is unavailable right now. Try again in a moment.</p>
+        ) : (
+          <>
+            <p className="mb-4 flex flex-wrap gap-x-4 text-muted">
+              {items.length === 0
+                ? "No manuals are published yet."
+                : found.length === 0
+                  ? "Nothing matches. Try fewer words or another kind."
+                  : `${found.length} ${found.length === 1 ? "item" : "items"}`}
+              {filtered && (
+                <Link href="/" className={linkClass}>
+                  Show all
+                </Link>
+              )}
+            </p>
+            <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+              {found.map((item) => (
+                <li key={item.id} className="border-t border-line">
+                  <Link
+                    href={`/items/${item.id}`}
+                    className="group flex min-h-24 items-center justify-between gap-4 py-3"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[15px] wrap-anywhere">{item.maker}</span>
+                      <span className="block text-xl font-bold wrap-anywhere group-hover:underline">
+                        {item.name}
+                      </span>
+                      <span className="block text-[15px] text-muted">
+                        {itemKinds[item.kind]}
+                        {item.hp !== null && `, ${item.hp} HP`}
+                      </span>
+                    </span>
+                    {item.kind === "module" && item.hp !== null && item.hp > 0 && (
+                      <Faceplate hp={item.hp} className="h-18 max-w-1/2 shrink-0" />
+                    )}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    </>
   );
 }

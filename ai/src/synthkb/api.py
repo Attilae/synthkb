@@ -5,6 +5,8 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
 
+from synthkb.auth import CurrentAdmin
+from synthkb.catalog import router as catalog_router
 from synthkb.documents import router as documents_router
 from synthkb.extract import (
     Extractor,
@@ -23,11 +25,13 @@ def create_app(
     get_extractor: Callable[[], Extractor], timeout: float = 30
 ) -> FastAPI:
     app = FastAPI()
+    app.include_router(catalog_router)
     app.include_router(documents_router)
     app.include_router(search_router)
 
     @app.post("/extract-specs", response_model=ItemSpecs)
     async def extract_specs(
+        admin: CurrentAdmin,
         body: ExtractSpecsRequest,
         extractor: Annotated[Extractor, Depends(get_extractor)],
     ) -> ItemSpecs:

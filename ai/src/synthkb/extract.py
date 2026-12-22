@@ -4,6 +4,9 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from synthkb.specs import Cited, ItemSpecs
 
+# Uploads with more pages are refused, so every published manual fits.
+MAX_PAGES = 1000
+
 
 class ManualPage(BaseModel):
     page: int = Field(ge=1)
@@ -11,7 +14,7 @@ class ManualPage(BaseModel):
 
 
 class ExtractSpecsRequest(BaseModel):
-    pages: list[ManualPage] = Field(min_length=1, max_length=80)
+    pages: list[ManualPage] = Field(min_length=1, max_length=MAX_PAGES)
 
     @field_validator("pages")
     @classmethod
