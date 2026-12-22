@@ -1,0 +1,499 @@
+"""Upload, review and ingestion against a real, temporary database."""
+
+import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+import httpx
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from pdfs import write_pdf
+from synthkb import documents, jobs
+from synthkb.api import create_app
+from synthkb.auth import AUDIENCE
+from synthkb.database import get_session
+from synthkb.jobs import MAX_ATTEMPTS, claim_job, publish, run_next_job
+from synthkb.models import (
+    EMBEDDING_DIMENSIONS,
+    Chunk,
+    Document,
+    IngestionJob,
+    Item,
+    Submission,
+)
+from synthkb.storage import document_key, storage_from_env
+
+SECRET = "s" * 32
+MATHS = {"new_item": {"maker": "Make Noise", "name": "Maths", "kind": "module"}}
+
+
+class FakeStorage:
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+
+    def put(self, key, file) -> None:
+        self.files[key] = file.read()
+
+    def get(self, key) -> bytes:
+        return self.files[key]
+
+
+class FakeEmbedder:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+
+    def embed_documents(self, texts):
+        if self.error:
+            raise self.error
+        return [[0.1] * EMBEDDING_DIMENSIONS for _ in texts]
+
+
+@pytest.fixture
+def storage() -> FakeStorage:
+    return FakeStorage()
+
+
+def build_client(storage, monkeypatch) -> TestClient:
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", SECRET)
+    app = create_app(lambda: None)
+    app.dependency_overrides[storage_from_env] = lambda: storage
+    return TestClient(app)
+
+
+@pytest.fixture
+def client(engine, storage, monkeypatch) -> TestClient:
+    client = build_client(storage, monkeypatch)
+
+    def session():
+        with Session(engine) as session:
+            yield session
+
+    client.app.dependency_overrides[get_session] = session
+    return client
+
+
+@pytest.fixture
+def offline(storage, monkeypatch) -> TestClient:
+    """For requests that must be refused before the database is used."""
+    client = build_client(storage, monkeypatch)
+    client.app.dependency_overrides[get_session] = lambda: None
+    return client
+
+
+@pytest.fixture
+def pdf(tmp_path) -> bytes:
+    write_pdf(tmp_path / "maths.pdf", ["Rise and Fall", None, "Power 60mA"])
+    return (tmp_path / "maths.pdf").read_bytes()
+
+
+def auth(role="user", sub="user_1", secret=SECRET, **claims) -> dict[str, str]:
+    payload = {
+        "sub": sub,
+        "role": role,
+        "aud": AUDIENCE,
+        "exp": time.time() + 60,
+        **claims,
+    }
+    payload = {key: value for key, value in payload.items() if value is not None}
+    return {"Authorization": f"Bearer {jwt.encode(payload, secret, 'HS256')}"}
+
+
+ADMIN = {"role": "admin", "sub": "admin_1"}
+
+
+def upload(client, body, headers=None, content_type="application/pdf", **params):
+    return client.post(
+        "/documents",
+        content=body,
+        params=params,
+        headers={"Content-Type": content_type, **(headers or auth())},
+    )
+
+
+def approve(client, submission_id, body=MATHS):
+    return client.post(
+        f"/submissions/{submission_id}/approve", json=body, headers=auth(**ADMIN)
+    )
+
+
+def rerun(client, document_id):
+    return client.post(f"/documents/{document_id}/ingest", headers=auth(**ADMIN))
+
+
+def approved(client, pdf) -> int:
+    submitted = upload(client, pdf).json()
+    assert approve(client, submitted["submission_id"]).status_code == 200
+    return submitted["document_id"]
+
+
+def state(engine, document_id) -> tuple[str, list[tuple[int, int, str]]]:
+    with Session(engine) as session:
+        document = session.get_one(Document, document_id)
+        chunks = session.scalars(select(Chunk).order_by(Chunk.position))
+        return document.status.value, [(c.position, c.page, c.text) for c in chunks]
+
+
+def job(engine) -> IngestionJob:
+    with Session(engine) as session:
+        return session.scalars(select(IngestionJob).order_by(IngestionJob.id)).all()[-1]
+
+
+def make_due(engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE ingestion_jobs SET run_after = now(),"
+                " locked_until = now() - interval '1 second'"
+            )
+        )
+
+
+PUBLISHED = ("published", [(0, 1, "Rise and Fall"), (1, 3, "Power 60mA")])
+
+
+# Access
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": "Bearer nonsense"},
+        auth(secret="x" * 32),
+        auth(exp=time.time() - 1),
+        auth(exp=None),
+        auth(aud="other"),
+        auth(role="owner"),
+        auth(role=None),
+    ],
+)
+def test_bad_tokens_are_refused(offline, storage, pdf, headers) -> None:
+    assert upload(offline, pdf, headers=headers).status_code == 401
+    assert storage.files == {}
+
+
+def test_a_token_is_required(offline) -> None:
+    assert offline.post("/documents").status_code == 401
+
+
+def test_a_missing_secret_refuses_everyone(offline, monkeypatch, pdf) -> None:
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "")
+    with pytest.raises(RuntimeError, match="AUTH_TOKEN_SECRET"):
+        upload(offline, pdf)
+
+
+@pytest.mark.parametrize(
+    "path", ["/submissions/1/approve", "/submissions/1/reject", "/documents/1/ingest"]
+)
+def test_only_admins_review(offline, path) -> None:
+    response = offline.post(path, json={"reason": "x"}, headers=auth())
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("path", ["/submissions", "/documents/1/file"])
+def test_only_admins_see_submissions_and_files(offline, path) -> None:
+    assert offline.get(path).status_code == 401
+    assert offline.get(path, headers=auth()).status_code == 403
+
+
+# File checks
+
+
+def test_other_file_types_are_refused(offline, storage, pdf) -> None:
+    assert upload(offline, pdf, content_type="image/png").status_code == 415
+    assert upload(offline, b"MZ not a pdf").status_code == 415
+    assert upload(offline, b"").status_code == 415
+    assert storage.files == {}
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_large_files_are_refused(offline, storage, monkeypatch, streamed) -> None:
+    monkeypatch.setattr(documents, "MAX_UPLOAD_BYTES", 10)
+    parts = [b"%PDF-", b"123456"]
+    # A streamed body has no Content-Length to check first.
+    response = upload(offline, iter(parts) if streamed else b"".join(parts))
+    assert response.status_code == 413
+    assert response.json()["detail"] == {"error": "file_too_large", "max_bytes": 10}
+    assert storage.files == {}
+
+
+def test_unsafe_source_links_are_refused(offline, pdf) -> None:
+    assert upload(offline, pdf, source_url="javascript:alert(1)").status_code == 422
+
+
+# Upload
+
+
+def test_an_upload_is_stored_and_waits_for_review(client, engine, storage, pdf) -> None:
+    response = upload(client, pdf, source_url="https://example.com/maths.pdf")
+    assert response.status_code == 201
+    assert response.json()["status"] == "pending_review"
+    sha256 = hashlib.sha256(pdf).hexdigest()
+    assert storage.files == {document_key(sha256): pdf}
+    with Session(engine) as session:
+        document = session.scalars(select(Document)).one()
+        submission = session.scalars(select(Submission)).one()
+        assert (document.sha256, document.uploaded_by) == (sha256, "user_1")
+        assert document.source_url == "https://example.com/maths.pdf"
+        assert submission.document_id == document.id
+        assert submission.submitted_by == "user_1"
+        assert session.scalar(select(func.count()).select_from(IngestionJob)) == 0
+
+
+def test_a_duplicate_is_refused_without_exposing_a_pending_file(client, pdf) -> None:
+    document_id = upload(client, pdf).json()["document_id"]
+    known = {"error": "duplicate_file", "document_id": document_id}
+    for headers, detail in [
+        (auth(), known),
+        (auth(**ADMIN), known),
+        (auth(sub="user_2"), {"error": "duplicate_file"}),
+    ]:
+        response = upload(client, pdf, headers=headers)
+        assert (response.status_code, response.json()["detail"]) == (409, detail)
+
+
+def test_simultaneous_uploads_create_one_document(client, engine, storage, pdf) -> None:
+    barrier = Barrier(2, timeout=10)
+    put = storage.put
+
+    def put_together(key, file) -> None:
+        barrier.wait()  # both have passed the first duplicate check
+        put(key, file)
+
+    storage.put = put_together
+    with ThreadPoolExecutor(2) as pool:
+        codes = pool.map(lambda _: upload(client, pdf).status_code, range(2))
+        assert sorted(codes) == [201, 409]
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(Document)) == 1
+        assert session.scalar(select(func.count()).select_from(Submission)) == 1
+
+
+def test_an_unknown_item_is_refused(client, storage, pdf) -> None:
+    assert upload(client, pdf, item_id=999).status_code == 404
+    assert storage.files == {}
+
+
+# Review
+
+
+def listed(client, **params):
+    response = client.get("/submissions", params=params, headers=auth(**ADMIN))
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_admins_list_pending_submissions(client, engine, pdf) -> None:
+    assert listed(client) == {"submissions": [], "next_after": None}
+    with Session(engine) as session:
+        item = Item(maker="Make Noise", name="Maths", kind="module")
+        session.add(item)
+        session.commit()
+        item_id = item.id
+    first = upload(
+        client, pdf, item_id=item_id, source_url="https://example.com/m.pdf"
+    ).json()
+    second = upload(client, pdf + b"\n", headers=auth(sub="user_2")).json()
+
+    known, unknown = listed(client)["submissions"]
+    assert (known["id"], known["submitted_by"]) == (first["submission_id"], "user_1")
+    assert known["document"]["id"] == first["document_id"]
+    assert known["document"]["source_url"] == "https://example.com/m.pdf"
+    assert known["document"]["item"] == {
+        "id": item_id,
+        "maker": "Make Noise",
+        "name": "Maths",
+        "kind": "module",
+    }
+    assert unknown["id"] == second["submission_id"]
+    assert unknown["document"]["item"] is None
+
+    assert approve(client, first["submission_id"], {}).status_code == 200
+    assert [row["id"] for row in listed(client)["submissions"]] == [unknown["id"]]
+    reviewed = listed(client, status="approved")["submissions"]
+    assert [row["reviewed_by"] for row in reviewed] == ["admin_1"]
+
+
+def test_submissions_are_paged(client, pdf) -> None:
+    ids = [
+        upload(client, pdf + b"\n" * extra).json()["submission_id"]
+        for extra in range(3)
+    ]
+    page = listed(client, limit=2)
+    assert [row["id"] for row in page["submissions"]] == ids[:2]
+    assert page["next_after"] == ids[1]
+    page = listed(client, limit=2, after=page["next_after"])
+    assert [row["id"] for row in page["submissions"]] == ids[2:]
+    assert page["next_after"] is None
+
+
+def test_admins_view_the_pdf(client, pdf) -> None:
+    document_id = upload(client, pdf).json()["document_id"]
+    response = client.get(f"/documents/{document_id}/file", headers=auth(**ADMIN))
+    assert (response.status_code, response.content) == (200, pdf)
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith("inline")
+    assert response.headers["cache-control"] == "private, no-store"
+    missing = client.get("/documents/999999/file", headers=auth(**ADMIN))
+    assert missing.status_code == 404
+
+
+def test_approval_confirms_the_item_and_queues_one_job(client, engine, pdf) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    response = approve(client, submission_id)
+    assert response.json()["status"] == "approved"
+    assert approve(client, submission_id).status_code == 409
+    with Session(engine) as session:
+        assert session.scalars(select(Item)).one().name == "Maths"
+        assert session.scalars(select(Submission)).one().reviewed_by == "admin_1"
+        assert session.scalar(select(func.count()).select_from(IngestionJob)) == 1
+
+
+def test_approval_needs_a_known_item(client, engine, pdf) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    assert approve(client, submission_id, {}).status_code == 422
+    assert approve(client, submission_id, {"item_id": 999}).status_code == 404
+    with Session(engine) as session:
+        item = Item(maker="make noise", name="MATHS", kind="module")
+        session.add(item)
+        session.commit()
+        item_id = item.id
+    response = approve(client, submission_id)
+    assert response.json()["detail"] == {"error": "item_exists", "item_id": item_id}
+    assert approve(client, submission_id, {"item_id": item_id}).status_code == 200
+
+
+def test_approval_without_a_body_keeps_the_uploaded_item(client, engine, pdf) -> None:
+    with Session(engine) as session:
+        item = Item(maker="Make Noise", name="Maths", kind="module")
+        session.add(item)
+        session.commit()
+        item_id = item.id
+    submission_id = upload(client, pdf, item_id=item_id).json()["submission_id"]
+    response = client.post(
+        f"/submissions/{submission_id}/approve", headers=auth(**ADMIN)
+    )
+    assert (response.status_code, response.json()["item_id"]) == (200, item_id)
+
+
+def test_a_rejected_file_is_not_ingested_and_can_return(client, engine, pdf) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    path = f"/submissions/{submission_id}/reject"
+    assert client.post(path, json={"reason": " "}, headers=auth(**ADMIN)).is_error
+    response = client.post(path, json={"reason": "Wrong"}, headers=auth(**ADMIN))
+    assert response.json()["status"] == "rejected"
+    assert approve(client, submission_id).status_code == 409
+    with Session(engine) as session:
+        assert claim_job(session) is None
+    assert upload(client, pdf).status_code == 201
+
+
+# Ingestion
+
+
+def test_the_job_publishes_cited_chunks(client, engine, storage, pdf) -> None:
+    document_id = approved(client, pdf)
+    assert run_next_job(engine, storage, FakeEmbedder())
+    assert state(engine, document_id) == PUBLISHED
+    assert job(engine).status == "succeeded"
+    assert not run_next_job(engine, storage, FakeEmbedder())
+
+
+def test_rerunning_creates_no_duplicates(client, engine, storage, pdf) -> None:
+    document_id = approved(client, pdf)
+    run_next_job(engine, storage, FakeEmbedder())
+    for _ in range(2):
+        assert rerun(client, document_id).status_code == 202
+        assert rerun(client, document_id).json()["detail"]["error"] == "already_running"
+        assert state(engine, document_id) == PUBLISHED  # searchable meanwhile
+        assert run_next_job(engine, storage, FakeEmbedder())
+        assert state(engine, document_id) == PUBLISHED
+
+
+def test_a_failed_rerun_keeps_the_published_chunks(client, engine, storage, pdf) -> None:
+    document_id = approved(client, pdf)
+    run_next_job(engine, storage, FakeEmbedder())
+    rerun(client, document_id)
+    storage.files = {key: b"changed" for key in storage.files}
+    run_next_job(engine, storage, FakeEmbedder())
+    assert job(engine).status == "failed"
+    assert state(engine, document_id) == PUBLISHED
+
+
+def test_temporary_errors_are_retried_then_fail(client, engine, storage, pdf) -> None:
+    document_id = approved(client, pdf)
+    broken = FakeEmbedder(httpx.ConnectError("down"))
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        assert run_next_job(engine, storage, broken)
+        assert job(engine).attempts == attempt
+        assert not run_next_job(engine, storage, broken)  # waits before retrying
+        make_due(engine)
+    assert (job(engine).status, job(engine).error) == ("failed", "ConnectError: down")
+    assert state(engine, document_id) == ("failed", [])
+    assert rerun(client, document_id).status_code == 202
+    run_next_job(engine, storage, FakeEmbedder())
+    assert state(engine, document_id) == PUBLISHED
+
+
+def test_an_unreadable_file_fails_at_once(client, engine, storage) -> None:
+    document_id = approved(client, b"%PDF-1.7 broken")
+    run_next_job(engine, storage, FakeEmbedder())
+    assert (job(engine).status, job(engine).attempts) == ("failed", 1)
+    assert state(engine, document_id) == ("failed", [])
+
+
+def test_a_crashed_worker_is_replaced_and_cannot_write(
+    client, engine, storage, pdf
+) -> None:
+    document_id = approved(client, pdf)
+    with Session(engine) as session:
+        stale = claim_job(session)
+    with Session(engine) as session:
+        assert claim_job(session) is None  # the lease holds
+    make_due(engine)
+    assert run_next_job(engine, storage, FakeEmbedder())
+    late = jobs.build_chunks(stale, storage, FakeEmbedder())
+    with Session(engine) as session:
+        publish(session, stale, late)
+    assert state(engine, document_id) == PUBLISHED
+    assert job(engine).attempts == 2
+
+
+def test_a_job_that_keeps_crashing_stops(client, engine, pdf) -> None:
+    document_id = approved(client, pdf)
+    with Session(engine) as session:
+        for _ in range(MAX_ATTEMPTS):
+            assert claim_job(session)
+            make_due(engine)
+        assert claim_job(session) is None
+    assert state(engine, document_id) == ("failed", [])
+
+
+def test_two_workers_do_not_take_the_same_job(client, engine, pdf) -> None:
+    approved(client, pdf)
+
+    def claim(_):
+        with Session(engine) as session:
+            return claim_job(session)
+
+    with ThreadPoolExecutor(4) as pool:
+        assert sum(result is not None for result in pool.map(claim, range(4))) == 1
+
+
+def test_a_document_withdrawn_during_the_job_stays_hidden(
+    client, engine, storage, pdf
+) -> None:
+    document_id = approved(client, pdf)
+    with Session(engine) as session:
+        claim = claim_job(session)
+    chunks = jobs.build_chunks(claim, storage, FakeEmbedder())
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE documents SET status = 'withdrawn'"))
+    with Session(engine) as session:
+        publish(session, claim, chunks)
+    assert state(engine, document_id) == ("withdrawn", [])
+    assert job(engine).status == "failed"

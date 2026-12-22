@@ -1,0 +1,122 @@
+"""Parsing, chunking, storage and embedding. None of these need Postgres."""
+
+import io
+import json
+
+import boto3
+import httpx
+import pytest
+from moto import mock_aws
+
+from pdfs import write_pdf
+from synthkb import parse
+from synthkb.chunk import MAX_CHARACTERS, OVERLAP, chunk_pages, split_text
+from synthkb.embed import BATCH_SIZE, VoyageEmbedder
+from synthkb.extract import ManualPage
+from synthkb.models import EMBEDDING_DIMENSIONS
+from synthkb.parse import ParseError, parse_pdf
+from synthkb.storage import S3Storage
+
+
+def pdf_bytes(tmp_path, pages) -> bytes:
+    write_pdf(tmp_path / "manual.pdf", pages)
+    return (tmp_path / "manual.pdf").read_bytes()
+
+
+def test_parse_keeps_page_numbers_and_skips_empty_pages(tmp_path) -> None:
+    assert parse_pdf(pdf_bytes(tmp_path, ["Oscillator", None, "Filter"])) == [
+        ManualPage(page=1, text="Oscillator"),
+        ManualPage(page=3, text="Filter"),
+    ]
+
+
+def test_parse_rejects_a_file_that_only_looks_like_a_pdf() -> None:
+    with pytest.raises(ParseError, match="could not be read"):
+        parse_pdf(b"%PDF-1.7 not really")
+
+
+def test_parse_reports_scans(tmp_path) -> None:
+    with pytest.raises(ParseError, match="OCR"):
+        parse_pdf(pdf_bytes(tmp_path, [None]))
+
+
+def test_parse_stops_a_slow_file(tmp_path) -> None:
+    with pytest.raises(ParseError, match="too long"):
+        parse_pdf(pdf_bytes(tmp_path, ["x"]), timeout=0.001)
+
+
+def test_parse_limits_pages_and_text(tmp_path, monkeypatch) -> None:
+    data = pdf_bytes(tmp_path, ["one", "two"])
+    monkeypatch.setattr(parse, "MAX_PAGES", 1)
+    with pytest.raises(ParseError, match="2 pages"):
+        parse.read_pages(data)
+    monkeypatch.setattr(parse, "MAX_PAGES", 2)
+    monkeypatch.setattr(parse, "MAX_CHARACTERS", 4)
+    with pytest.raises(ParseError, match="too much text"):
+        parse.read_pages(data)
+
+
+def test_clean_drops_characters_postgres_cannot_store() -> None:
+    assert parse.clean(" a\x00b\ud800c ") == "abc"
+
+
+def test_split_keeps_every_word_and_the_size_limit() -> None:
+    words = [f"word{number}" for number in range(2000)]
+    parts = split_text(" ".join(words))
+    assert max(map(len, parts)) <= MAX_CHARACTERS
+    assert {word for part in parts for word in part.split()} == set(words)
+    first, second = parts[0].split(), parts[1].split()
+    assert second[0] in first and first[-1] in second
+
+
+def test_split_handles_text_without_spaces() -> None:
+    parts = split_text("x" * 4000)
+    assert parts[0] + "".join(part[OVERLAP:] for part in parts[1:]) == "x" * 4000
+
+
+def test_chunks_never_span_pages() -> None:
+    pages = [ManualPage(page=1, text="a"), ManualPage(page=2, text="b " * 1000)]
+    assert [chunk.page for chunk in chunk_pages(pages)] == [1, 2, 2]
+
+
+def test_s3_storage_round_trips(monkeypatch) -> None:
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(name, "test")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket="manuals")
+        storage = S3Storage(client, "manuals")
+        storage.put("documents/x.pdf", io.BytesIO(b"%PDF-"))
+        assert storage.get("documents/x.pdf") == b"%PDF-"
+
+
+def voyage(handler) -> VoyageEmbedder:
+    return VoyageEmbedder(httpx.Client(transport=httpx.MockTransport(handler)), "key")
+
+
+def test_voyage_batches_and_keeps_order() -> None:
+    sizes = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.headers["authorization"] == "Bearer key"
+        assert body["input_type"] == "document"
+        assert body["output_dimension"] == EMBEDDING_DIMENSIONS
+        sizes.append(len(body["input"]))
+        rows = [
+            {"index": index, "embedding": [float(text)]}
+            for index, text in enumerate(body["input"])
+        ]
+        return httpx.Response(200, json={"data": rows[::-1]})
+
+    texts = [str(number) for number in range(BATCH_SIZE + 2)]
+    vectors = voyage(handler).embed_documents(texts)
+    assert vectors == [[float(text)] for text in texts]
+    assert sizes == [BATCH_SIZE, 2]
+
+
+def test_voyage_rejects_missing_embeddings() -> None:
+    embedder = voyage(lambda _: httpx.Response(200, json={"data": []}))
+    with pytest.raises(RuntimeError, match="one embedding per text"):
+        embedder.embed_documents(["a"])
