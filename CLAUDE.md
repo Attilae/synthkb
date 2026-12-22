@@ -114,16 +114,17 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
-- `evals/compare_search.py` compares keyword, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. The app does not rerank.
+- `evals/compare_search.py` compares keyword, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 ### Answers
 
 `POST /answers` (`answers.py`, any signed-in user) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
 
-- The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question. A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
+- The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question, with the same unit (`UNITS`). A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
 - Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
 - Real quotes can still be used to argue "no" from silence, which `check` cannot see. So the model must first classify its `evidence`, and only `stated` becomes an answer.
+- `rerank.py` lets Voyage `rerank-3-lite` pick the passages from 100 search results. If it fails, the order of search is kept. The few passages from other manuals next to a named item are not reranked on purpose: the reranker prefers another product's page that has the fact, and the model then mixed the products up.
 - `names.py` recognises item names. A misspelled one only counts when no name in the question is spelled right; then the search uses the right spelling, all manuals are searched as well, and the model is told it is a guess. Digits must match, so mk3 is never taken for mk4. `closeItems` in `web/lib/catalog.ts` does the same for the home page.
 - "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
 - `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count. The web app repeats the number in `lib/answers.ts`.

@@ -9,6 +9,7 @@ import httpx
 
 from synthkb.embed import Embedders, OpenAIEmbedder, VoyageEmbedder
 from synthkb.models import EMBEDDING_DIMENSIONS
+from synthkb.rerank import Reranker, voyage_reranker
 
 VOYAGE = "api.voyageai.com"
 OPENAI = "api.openai.com"
@@ -41,3 +42,23 @@ def fake_embedders(down: Collection[str] = ()) -> Embedders:
         "embedding": VoyageEmbedder(client, "fake"),
         "openai_embedding": OpenAIEmbedder(client, "fake"),
     }
+
+
+def fake_reranker(down: Collection[str] = ()) -> Reranker:
+    """Prefers texts that share more words with the question."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if VOYAGE in down:
+            return httpx.Response(503)
+        body = json.loads(request.content)
+        asked = set(re.findall(r"\w+", body["query"].lower()))
+        shared = [
+            len(asked & set(re.findall(r"\w+", text.lower())))
+            for text in body["documents"]
+        ]
+        order = sorted(range(len(shared)), key=lambda index: -shared[index])
+        rows = [{"index": index, "relevance_score": shared[index]} for index in order]
+        return httpx.Response(200, json={"data": rows, "usage": {"total_tokens": 1}})
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return voyage_reranker(client, "fake")

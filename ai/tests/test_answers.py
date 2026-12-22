@@ -1,13 +1,16 @@
 """Finding sources, checking what the model wrote, and who may see an answer."""
 
 import hashlib
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from fake_embeddings import VOYAGE, fake_reranker
 from synthkb import answers
 from synthkb.answers import (
     DraftAnswer,
@@ -22,6 +25,7 @@ from synthkb.database import get_session
 from synthkb.embed import embedders_from_env
 from synthkb.models import Answer, Chunk, Document, Item
 from synthkb.openrouter import Reply
+from synthkb.rerank import reranker_from_env, voyage_reranker
 from tokens import SECRET, auth
 
 LFO = "Cycle Button: Causes the circuit to self cycle, aka LFO. Up to 25 minutes."
@@ -98,6 +102,26 @@ def test_numbers_may_come_from_the_question_or_be_written_differently() -> None:
     check(draft(text="Channel 4 lasts 25.0 minutes."), [source()], "Use channel 4?")
 
 
+@pytest.mark.parametrize(
+    ("text", "manual", "problem"),
+    [
+        ("It is 20 mm deep.", "find 20HP in your case", "20 mm is not in"),
+        ("It draws 60 mA.", "requiring 60mA of +12VDC", None),
+        ("It needs 12 volts.", "requiring 60mA of +12VDC", None),
+        ("It is 20 mm deep.", "Depth (mm): 20", None),
+        ("It has 4 channels.", "4 HP and 4 mm", None),
+        ("It lasts 25 minutes.", "as slow as 25 minutes", None),
+    ],
+)
+def test_numbers_keep_their_unit(text, manual, problem) -> None:
+    answer = draft(text=text, quote=manual)
+    if problem is None:
+        check(answer, [source(manual)], "?")
+    else:
+        with pytest.raises(Unsupported, match=problem):
+            check(answer, [source(manual)], "?")
+
+
 # Routes
 
 
@@ -135,6 +159,7 @@ def client(engine, writer, monkeypatch) -> TestClient:
 
     app.dependency_overrides[get_session] = session
     app.dependency_overrides[embedders_from_env] = lambda: {}
+    app.dependency_overrides[reranker_from_env] = lambda: fake_reranker()
     app.dependency_overrides[writer_from_env] = lambda: writer
     return TestClient(app)
 
@@ -340,7 +365,8 @@ def test_an_items_name_does_not_drown_out_the_question(engine, add_manual) -> No
 
         def pages(question: str) -> list[int]:
             about = answers.Mentioned([manual.item_id], question)
-            sources, _ = answers.find_sources(session, about, None, only_item=True)
+            rerank = fake_reranker(down={VOYAGE})
+            sources, _ = answers.find_sources(session, about, None, rerank, True)
             return [source.page for source in sources]
 
         assert pages("How heavy is the Syntakt?") == [89]
@@ -361,3 +387,42 @@ def test_a_misspelled_name_is_a_guess(client, engine, writer, add_manual) -> Non
 
     ask(client, "Does Maths cycle like a Morphagen?")
     assert "probably" not in writer.sent[1][1]["content"]
+
+
+def ranks(data):
+    """A reranker whose answer from Voyage is `data`."""
+    body = {"data": data, "usage": {"total_tokens": 1}}
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    return voyage_reranker(httpx.Client(transport=transport), "fake")
+
+
+@pytest.mark.parametrize(
+    ("rerank", "works"),
+    [
+        (fake_reranker(), True),
+        (fake_reranker(down={VOYAGE}), False),
+        (ranks([{"index": 0}]), False),
+        (ranks([{"index": 99}] * 40), False),
+    ],
+)
+@pytest.mark.parametrize("named", [True, False])
+def test_reranking_finds_what_search_puts_last(
+    engine, add_manual, caplog, rerank, works, named
+) -> None:
+    manual = add_manual(text="cycle cycle cycle")
+    with Session(engine) as session:
+        session.add_all(
+            Chunk(document_id=manual.id, position=n, page=n + 10, text="cycle " * 3)
+            for n in range(1, 39)
+        )
+        # Longer, so full-text search has no reason to prefer it.
+        text = "what does it do? it does cycle"
+        session.add(Chunk(document_id=manual.id, position=39, page=99, text=text))
+        session.commit()
+        items = [manual.item_id] if named else []
+        about = answers.Mentioned(items, "what does it cycle")
+        with caplog.at_level(logging.WARNING):
+            sources, _ = answers.find_sources(session, about, None, rerank, named)
+    assert len(sources) == answers.PASSAGES
+    assert (sources[0].page == 99) is works
+    assert ("could not rerank" in caplog.text) is not works

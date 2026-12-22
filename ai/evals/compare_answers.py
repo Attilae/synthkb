@@ -36,6 +36,7 @@ from synthkb.embed import embed_query, embedders_from_env
 from synthkb.jobs import fill_embeddings
 from synthkb.models import Chunk, Document, Item
 from synthkb.parse import parse_pdf
+from synthkb.rerank import reranker_from_env
 
 HERE = Path(__file__).resolve().parent
 QUESTIONS = json.loads((HERE / "questions.json").read_text())
@@ -84,15 +85,22 @@ def judge(row: dict, written, document_id: int | None) -> str | None:
     return None
 
 
+def search_order(question: str, texts: list[str]) -> list[int]:
+    """Fails like an unavailable reranker, which leaves the order of search."""
+    raise RuntimeError("reranking is off")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("models", nargs="+")
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--no-rerank", action="store_true")
     args = parser.parse_args()
     engine = get_engine()
     if engine.url.database != "evals":
         parser.error("DATABASE_URL must name a database called evals")
     embedders = embedders_from_env()
+    rerank = search_order if args.no_rerank else reranker_from_env()
     with Session(engine) as session:
         documents = load_manuals(session)
     for _ in fill_embeddings(engine, embedders):
@@ -105,7 +113,7 @@ def main() -> None:
             about = mentioned_items(session, row["question"])
         embedding = embed_query(embedders, about.search)
         with Session(engine) as session:
-            sources, _ = find_sources(session, about, embedding)
+            sources, _ = find_sources(session, about, embedding, rerank)
         recall["text only"] += embedding is None
         if "pages" in row:
             document_id = documents[row["manual"]]

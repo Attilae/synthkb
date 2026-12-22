@@ -31,12 +31,12 @@ from synthkb.embed import embedders_from_env
 from synthkb.jobs import fill_embeddings
 from synthkb.models import Chunk, Document, Item
 from synthkb.parse import parse_pdf
+from synthkb.rerank import rerank_text, voyage_rerank
 from synthkb.search import published_chunks, search_chunks
 
 HERE = Path(__file__).resolve().parent
 MANUALS = HERE.parents[1] / "manuals"
 QUESTIONS = json.loads((HERE / "search_questions.json").read_text())
-RERANK_URL = "https://api.voyageai.com/v1/rerank"
 RERANKERS = ("rerank-3-lite", "rerank-3")
 METHODS = ("keyword", "vector", "hybrid", *(f"hybrid + {name}" for name in RERANKERS))
 
@@ -95,18 +95,6 @@ def nearest(session: Session, vector: list[float], item_id: int | None, limit: i
     ).all()
 
 
-def rerank(client: httpx.Client, model: str, question: str, texts: list[str]):
-    response = client.post(
-        RERANK_URL,
-        headers={"Authorization": f"Bearer {os.environ['VOYAGE_API_KEY']}"},
-        json={"model": model, "query": question, "documents": texts},
-        timeout=30,
-    )
-    response.raise_for_status()
-    body = response.json()
-    return [row["index"] for row in body["data"]], body["usage"]["total_tokens"]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--details", action="store_true", help="rank per question")
@@ -126,7 +114,7 @@ def main() -> None:
     for _ in fill_embeddings(engine, {"embedding": embedders["embedding"]}):
         pass
 
-    client = httpx.Client()
+    client, key = httpx.Client(), os.environ["VOYAGE_API_KEY"]
     ranks: dict = defaultdict(dict)
     seconds: dict = defaultdict(list)
     tokens: dict = defaultdict(list)
@@ -189,10 +177,10 @@ def main() -> None:
                 record("hybrid", pages, hybrid)
 
                 # Keyword search sees the item's name too, so this is fair.
-                texts = [f"{r.item.maker} {r.item.name} manual\n{r.text}" for r in rows]
+                texts = [rerank_text(row) for row in rows]
                 for model in RERANKERS:
                     start = time.monotonic()
-                    order, used = rerank(client, model, question, texts)
+                    order, used = voyage_rerank(client, key, model, question, texts)
                     took = time.monotonic() - start + hybrid
                     record(f"hybrid + {model}", [pages[i] for i in order], took)
                     tokens[model].append(used)
