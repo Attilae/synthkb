@@ -36,7 +36,7 @@ def fake_writer() -> Writer:
     def answer(request: httpx.Request) -> httpx.Response:
         text = json.loads(request.content)["messages"][1]["content"]
         text, question = text.rsplit("Question: ", 1)
-        draft = {"answered": False, "title": "", "points": []}
+        draft = {"evidence": "absent", "title": "", "points": []}
         for number, body in re.findall(
             r'<source number="(\d+)".*?>\n(.*?)\n</source>', text, re.S
         ):
@@ -45,7 +45,7 @@ def fake_writer() -> Writer:
                     "text": "The manual describes it",
                     "citations": [{"source": int(number), "quote": body[:80]}],
                 }
-                draft = {"answered": True, "title": "Here it is", "points": [point]}
+                draft = {"evidence": "stated", "title": "Here it is", "points": [point]}
                 break
         choice = {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}
         return httpx.Response(200, json={"model": "fake", "choices": [choice]})

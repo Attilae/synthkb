@@ -121,12 +121,13 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 - The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question. A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
 - Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
+- Real quotes can still be used to argue "no" from silence, which `check` cannot see. So the model must first classify its `evidence`, and only `stated` becomes an answer.
 - "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
 - `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count. The web app repeats the number in `lib/answers.ts`.
 - When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
 - `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
-- `evals/compare_answers.py` scores models on `evals/questions.json` (31 questions, 8 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
+- `evals/compare_answers.py` scores models on `evals/questions.json` (37 questions, 12 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
 ### Requests
 

@@ -35,7 +35,7 @@ def draft(text="Press the button.", quote="Causes the circuit to self cycle", **
     citation = {"source": more.get("source", 1), "quote": quote}
     return DraftAnswer.model_validate(
         {
-            "answered": True,
+            "evidence": "stated",
             "title": more.get("title", "Press Cycle"),
             "points": [{"text": text, "citations": [citation]}],
         }
@@ -80,7 +80,7 @@ def test_a_checked_answer_keeps_its_page_and_chunk() -> None:
         (draft(text="It lasts 30 minutes."), "30 is not in"),
         (draft(title="Up to 40 minutes"), "40 in the title"),
         (draft(title=""), "title is empty"),
-        (DraftAnswer(answered=True, title="Yes", points=[]), "no points"),
+        (DraftAnswer(evidence="stated", title="Yes", points=[]), "no points"),
     ],
 )
 def test_unproven_answers_are_refused(answer, problem) -> None:
@@ -116,7 +116,7 @@ class FakeWriter:
         return Reply(output, "maker/model", 0.001)
 
 
-NOT_FOUND = DraftAnswer(answered=False, title="", points=[])
+NOT_FOUND = DraftAnswer(evidence="absent", title="", points=[])
 
 
 @pytest.fixture
@@ -322,3 +322,25 @@ def test_parallel_questions_cannot_pass_the_limit(
     with ThreadPoolExecutor(6) as pool:
         codes = list(pool.map(lambda _: ask(client).status_code, range(6)))
     assert sorted(codes) == [201, 201, 429, 429, 429, 429]
+
+
+def test_a_no_from_silence_is_not_shown(client, writer, add_manual) -> None:
+    add_manual()
+    silent = draft(title="No, it has no MIDI input")
+    writer.drafts = [silent.model_copy(update={"evidence": "absent"})]
+    assert ask(client, "Does Maths have MIDI?").json()["status"] == "not_found"
+
+
+def test_an_items_name_does_not_drown_out_the_question(engine, add_manual) -> None:
+    manual = add_manual("Syntakt", "Syntakt Syntakt Syntakt")
+    with Session(engine) as session:
+        chunk = Chunk(document_id=manual.id, position=1, page=89, text="It is heavy")
+        session.add(chunk)
+        session.commit()
+        sources, _ = answers.find_sources(
+            session, "How heavy is the Syntakt?", None, manual.item_id
+        )
+        assert [source.page for source in sources] == [89]
+        # With nothing but the name, there is still something to read.
+        sources, _ = answers.find_sources(session, "Syntakt?", None, manual.item_id)
+        assert [source.page for source in sources] == [6]
