@@ -193,6 +193,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
 - The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.
 - On yellow, use `strongInputClass`: the grey field border is too faint there. On black, set `--focus-ring` to a colour that shows, as the review bar does.
+- Nothing may move while a page loads: a `<Suspense>` fallback must be as tall as what replaces it, and `AskPlaceholder` as tall as `AskForm`. `e2e/pages.spec.ts` measures this on a phone. The phone menu is a popover in the header, which stays when the page changes, so links in it must close it.
 - `app/not-found.tsx` is sent with every page, so keep client components out of it. `app/global-error.tsx` replaces the layout, so it loads its own font and styles.
 
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.

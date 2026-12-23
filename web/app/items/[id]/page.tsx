@@ -92,7 +92,7 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
         </div>
       </div>
       <div className="border-b border-line">
-        <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
+        <div className="mx-auto w-full max-w-[1400px] px-6 pt-8 pb-4">
           <AskForm label={`Ask about ${item.name}`} signedIn={user !== null} itemId={item.id} />
         </div>
       </div>

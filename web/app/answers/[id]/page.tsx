@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AskForm } from "@/components/ask-form";
+import { AskPlaceholder } from "@/components/ask-placeholder";
 import { buttonClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { tryAiFetch } from "@/lib/ai-service";
 import type { Answer } from "@/lib/answers";
@@ -13,10 +14,20 @@ import { Evidence } from "./evidence";
 
 export const metadata: Metadata = { title: "Answer | Synth KB" };
 
+const askArea = "mx-auto w-full max-w-[1400px] px-6 pt-5 pb-3";
+
 export default function Page({ params }: PageProps<"/answers/[id]">) {
   return (
     <main className="flex grow flex-col">
-      <Suspense fallback={<div className="min-h-36 bg-panel" />}>
+      <Suspense
+        fallback={
+          <div className="bg-panel">
+            <div className={askArea}>
+              <AskPlaceholder label="Your question" />
+            </div>
+          </div>
+        }
+      >
         <AnswerView params={params} />
       </Suspense>
     </main>
@@ -33,7 +44,7 @@ async function AnswerView({ params }: Pick<PageProps<"/answers/[id]">, "params">
   return (
     <>
       <div className="bg-panel">
-        <div className="mx-auto w-full max-w-[1400px] px-6 pt-5 pb-7">
+        <div className={askArea}>
           <AskForm key={id} label="Your question" signedIn question={answer?.question} />
         </div>
       </div>

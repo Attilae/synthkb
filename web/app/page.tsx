@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AskForm } from "@/components/ask-form";
+import { AskPlaceholder } from "@/components/ask-placeholder";
 import { Faceplate } from "@/components/faceplate";
 import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
@@ -16,17 +17,18 @@ export default function Home({ searchParams }: PageProps<"/">) {
   return (
     <main className="flex grow flex-col">
       <div className="bg-panel">
-        <div className="mx-auto w-full max-w-[1400px] px-6 pt-10 pb-9">
+        <div className="mx-auto w-full max-w-[1400px] px-6 pt-10 pb-4">
           <h1 className="heading text-4xl sm:text-6xl">Ask the manual</h1>
           <p className="mt-3 mb-6 max-w-[60ch] text-lg">
             Answers come only from the makers&apos; manuals, with the page they are on.
           </p>
-          <Suspense fallback={<div className="min-h-32" />}>
+          <Suspense fallback={<AskPlaceholder label="Your question" />}>
             <Ask />
           </Suspense>
         </div>
       </div>
-      <Suspense fallback={<div className="min-h-72 grow" />}>
+      {/* A screen tall, so the section below starts out of sight and does not jump. */}
+      <Suspense fallback={<div className="min-h-dvh grow" />}>
         <Catalog searchParams={searchParams} />
       </Suspense>
       <section className="mt-auto bg-surface">

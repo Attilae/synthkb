@@ -50,20 +50,23 @@ export function AskForm({ label, signedIn, itemId, question, placeholder }: Prop
           {pending ? "Asking…" : "Ask"}
         </button>
       </div>
-      {!signedIn && (
-        <p className="mt-3">
-          <Link href="/sign-in" className="font-semibold underline underline-offset-4">
-            Sign in
-          </Link>{" "}
-          to ask. Browsing is open to everyone.
+      {/* Always there, so a message does not push the page down. Keep AskPlaceholder as tall. */}
+      <div className="mt-3 min-h-6">
+        {!signedIn && (
+          <p>
+            <Link href="/sign-in" className="font-semibold underline underline-offset-4">
+              Sign in
+            </Link>{" "}
+            to ask. Browsing is open to everyone.
+          </p>
+        )}
+        <p role="status" className="empty:hidden">
+          {pending && "Reading the manuals. This takes a few seconds."}
         </p>
-      )}
-      <p role="status" className="mt-3 empty:hidden">
-        {pending && "Reading the manuals. This takes a few seconds."}
-      </p>
-      <p role="alert" className={`mt-3 empty:hidden ${errorClass}`}>
-        {!pending && state.error}
-      </p>
+        <p role="alert" className={`empty:hidden ${errorClass}`}>
+          {!pending && state.error}
+        </p>
+      </div>
     </form>
   );
 }

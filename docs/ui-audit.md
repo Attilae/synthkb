@@ -115,6 +115,8 @@ Findings 4, 5, 14.
 
 Findings 3, 6.
 
+**Built on `feat/steady-loading`, December 24, 2026.** Measured afterwards, 4 loads each: layout shift 0 on every page at 390 px and at most 0.002 at 1280 px. The phone header is 64 px. One change on desktop: Browse and Requests now sit next to the name, so they do not move when the account links arrive.
+
 1. `components/site-header.tsx`: on phones, one row with the name and a Menu button. Use a native `<details>` or `popover`, so it works before scripts load. Desktop stays as it is.
 2. Reserve the space of the account links while they load.
 3. `app/page.tsx`: make the question placeholder the height of the real form, and the catalog placeholder at least a screen tall, so the upload section starts below the fold.
