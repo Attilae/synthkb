@@ -46,7 +46,20 @@ export const languages = {
   ja: "Japanese",
 } as const;
 
-export const itemTitle = (item: Item) => `${item.maker} ${item.name}`;
+/** What a model read from a PDF, as ai/src/synthkb/details.py returns it. Unchecked. */
+export type ManualDetails = {
+  maker: string | null;
+  name: string | null;
+  kind: Item["kind"] | null;
+  revision: string | null;
+  language: keyof typeof languages | null;
+  source_url: string | null;
+  rights_note: string | null;
+  /** The item with this maker and name, if we have it. */
+  item_id: number | null;
+};
+
+export const itemTitle = (item: Pick<Item, "maker" | "name">) => `${item.maker} ${item.name}`;
 
 export function uploadTitle({ id, item, file_name }: UploadedDocument): string {
   return item ? itemTitle(item) : (file_name ?? `Upload ${id}`);

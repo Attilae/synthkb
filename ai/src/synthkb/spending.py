@@ -22,8 +22,12 @@ from synthkb.models import Expense, ExpenseKind
 DEFAULT_LIMIT_USD = 1.0
 PERIOD = timedelta(days=1)
 # On the high side, in US dollars. An answer usually costs 0.0003 and is written
-# twice at most; a long manual is one large request.
-EXPECTED = {ExpenseKind.ANSWER: 0.002, ExpenseKind.SPECS: 0.05}
+# twice at most; a long manual is one large request. Details need a few pages.
+EXPECTED = {
+    ExpenseKind.ANSWER: 0.002,
+    ExpenseKind.SPECS: 0.05,
+    ExpenseKind.DETAILS: 0.005,
+}
 # Voyage does not state a price per call: 100 passages are about 21,000 tokens.
 RERANK_COST = 0.0005
 

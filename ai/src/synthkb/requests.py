@@ -29,18 +29,25 @@ def is_published(item_id: object) -> ColumnElement[bool]:
     )
 
 
-def published_item(session: Session, maker: str, name: str) -> int | None:
-    """An item with a published manual that goes by this name or alias."""
+def item_named(maker: str, name: str) -> ColumnElement[bool]:
+    """Items that go by this name or alias."""
     wanted = match_key(literal(maker), literal(name))
     alias = func.unnest(Item.aliases).column_valued("alias")
-    named = or_(
+    return or_(
         match_key(Item.maker, Item.name) == wanted,
         exists(
             select(alias).where(match_key(Item.maker, alias) == wanted).correlate(Item)
         ),
     )
+
+
+def published_item(session: Session, maker: str, name: str) -> int | None:
+    """An item with a published manual that goes by this name or alias."""
     return session.scalar(
-        select(Item.id).where(named, is_published(Item.id)).order_by(Item.id).limit(1)
+        select(Item.id)
+        .where(item_named(maker, name), is_published(Item.id))
+        .order_by(Item.id)
+        .limit(1)
     )
 
 

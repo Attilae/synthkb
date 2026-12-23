@@ -50,6 +50,7 @@ class DocumentStatus(StrEnum):
 class ExpenseKind(StrEnum):
     ANSWER = "answer"
     SPECS = "specs"
+    DETAILS = "details"
 
 
 class SubmissionStatus(StrEnum):
@@ -374,6 +375,25 @@ class Expense(Record, Base):
     __table_args__ = (
         CheckConstraint("cost >= 0", name="cost_not_negative"),
         Index("ix_expenses_created_at", "created_at"),
+    )
+
+
+class ManualReading(Record, Base):
+    """What a model read from a PDF to fill in the forms; see details.py.
+
+    By hash, because the file is read before it is uploaded.
+    """
+
+    __tablename__ = "manual_readings"
+
+    sha256: Mapped[str] = mapped_column(index=True)
+    read_by: Mapped[str]
+    # A dumped synthkb.details.ManualDetails. Null until the model has answered.
+    details: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+
+    __table_args__ = (
+        # For counting someone's readings of the last day.
+        Index("ix_manual_readings_read_by_created_at", "read_by", "created_at"),
     )
 
 

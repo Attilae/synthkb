@@ -94,6 +94,59 @@ test("an uploaded manual is approved, published and found", async ({ page }) => 
   await expect(page.getByText("Reason: The maker asked us to.").first()).toBeVisible();
 });
 
+test("the forms are filled in from the PDF", async ({ page }) => {
+  await makeAdmin(await signUp(page));
+  const word = unique();
+  const says = (name: string) =>
+    pdf(
+      `maker: E2E; name: ${name}; kind: synth; language: de; revision: v2 2021;` +
+        " source_url: example.com/manuals; rights_note: Made by E2E;",
+    );
+  await page.goto("/upload");
+  await choose(page, `${word}.pdf`, says(word));
+  await expect(page.getByText(`It looks like the E2E ${word}`)).toBeVisible();
+  await expect(field(page, "Revision")).toHaveValue("v2 2021");
+  await expect(field(page, "Language")).toHaveValue("de");
+  await expect(field(page, "Where did you get it?")).toHaveValue("https://example.com/manuals");
+  await expect(field(page, "Rights note")).toHaveValue("Made by E2E");
+
+  // Another file empties what the first one filled in, but not what was typed.
+  await field(page, "Revision").fill("mine");
+  await choose(page, "other.pdf", pdf(`nothing ${word}`));
+  await expect(page.getByText("This PDF doesn't state its details.")).toBeVisible();
+  await expect(field(page, "Rights note")).toHaveValue("");
+  await expect(field(page, "Language")).toHaveValue("en");
+  await expect(field(page, "Revision")).toHaveValue("mine");
+
+  await choose(page, `${word}.pdf`, says(word));
+  await expect(field(page, "Language")).toHaveValue("de");
+  await page.getByRole("button", { name: "Send for review" }).click();
+  await expect(page.getByText("Sent. It is now in your list.")).toBeVisible();
+  await expect(field(page, "Rights note")).toHaveValue("");
+
+  await openReview(page, `${word}.pdf`);
+  await expect(page.getByText("German, mine")).toBeVisible();
+  await expect(field(page, "Maker")).toHaveValue("E2E");
+  await expect(field(page, "Name")).toHaveValue(word);
+  await expect(field(page, "Kind")).toHaveValue("synth");
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("heading", { name: `${word}.pdf` })).toHaveCount(0);
+
+  // The item exists now, so both forms choose it. The comment makes this another file.
+  await page.goto("/upload");
+  await choose(page, `again-${word}.pdf`, `${says(word)}% again`);
+  await expect(page.getByText("Filled in from the PDF.")).toBeVisible();
+  const chosen = page.getByRole("combobox", { name: "What is it for?" }).locator("option:checked");
+  await expect(chosen).toHaveText(`E2E ${word}`);
+  await page.getByRole("combobox", { name: "What is it for?" }).selectOption("");
+  await page.getByRole("button", { name: "Send for review" }).click();
+  await expect(page.getByText("Sent. It is now in your list.")).toBeVisible();
+  await openReview(page, `again-${word}.pdf`);
+  await expect(page.getByLabel("Use an item we have")).toBeChecked();
+  await page.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByRole("heading", { name: `again-${word}.pdf` })).toHaveCount(0);
+});
+
 test("a rejected uploader sees the reason, and others cannot see the file", async ({
   page,
   browser,

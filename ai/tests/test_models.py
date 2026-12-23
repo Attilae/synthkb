@@ -34,6 +34,7 @@ TABLES = {
     "ingestion_jobs",
     "answers",
     "expenses",
+    "manual_readings",
 }
 
 

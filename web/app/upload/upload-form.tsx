@@ -3,9 +3,18 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { buttonClass, errorClass, fieldClass, inputClass } from "@/components/styles";
-import { type Item, itemTitle, languages, MAX_UPLOAD_BYTES, uploadError } from "@/lib/uploads";
+import {
+  type Item,
+  itemTitle,
+  languages,
+  type ManualDetails,
+  MAX_UPLOAD_BYTES,
+  uploadError,
+} from "@/lib/uploads";
 
-const details = ["item_id", "revision", "language", "source_url", "rights_note"];
+const details = ["item_id", "revision", "language", "source_url", "rights_note"] as const;
+type Detail = (typeof details)[number];
+const isDetail = (name: string): name is Detail => (details as readonly string[]).includes(name);
 
 function problemWith(file: File | undefined): string | undefined {
   if (!file) return "Choose a PDF first.";
@@ -20,17 +29,89 @@ export function UploadForm({ items }: { items: Item[] }) {
   const [file, setFile] = useState<File>();
   const [state, setState] = useState<{ error?: string; sending?: boolean; sent?: boolean }>({});
 
+  const [filling, setFilling] = useState("");
+  const reading = useRef<AbortController>(null);
+  // What the PDF put in each field, to tell it from what the person typed.
+  const filled = useRef<Partial<Record<Detail, string>>>({});
+
+  /** Fill in the fields that nobody has changed. Without details, empty them again. */
+  function fill(found?: ManualDetails) {
+    const form = input.current?.form;
+    for (const name of details) {
+      const field = form?.elements.namedItem(name);
+      if (
+        !(
+          field instanceof HTMLInputElement ||
+          field instanceof HTMLSelectElement ||
+          field instanceof HTMLTextAreaElement
+        )
+      ) {
+        continue;
+      }
+      const empty = name === "language" ? "en" : "";
+      if (field.value !== (filled.current[name] ?? empty)) continue;
+      field.value = String(found?.[name] ?? empty);
+      // An item that was added after this page loaded is not in the list.
+      if (field instanceof HTMLSelectElement && field.selectedIndex < 0) field.value = empty;
+      filled.current[name] = field.value;
+    }
+  }
+
+  function stopReading() {
+    reading.current?.abort();
+    reading.current = null;
+    setFilling("");
+  }
+
+  async function read(file: File) {
+    const controller = new AbortController();
+    reading.current = controller;
+    setFilling("Reading the PDF to fill in the form…");
+    const query = new URLSearchParams({ file_name: file.name.slice(-255) });
+    const response = await fetch(`/api/uploads/details?${query}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf" },
+      body: file,
+      signal: controller.signal,
+    }).catch(() => null);
+    const body = await response?.json().catch(() => null);
+    // Another file was chosen, or this one was sent.
+    if (reading.current !== controller) return;
+    if (!response?.ok || !body) {
+      const known = ["duplicate_file", "not_a_pdf", "signed_out"].includes(body?.error);
+      setFilling(known ? "" : "We couldn't read the details from this PDF. Fill them in yourself.");
+      if (known) setState({ error: uploadError(body.error) });
+      return;
+    }
+    const found: ManualDetails = body;
+    fill(found);
+    const { maker, name, item_id } = found;
+    const isNew = maker && name && !items.some(({ id }) => id === item_id);
+    setFilling(
+      Object.values(found).every((value) => value === null)
+        ? "This PDF doesn't state its details. Fill them in yourself."
+        : `Filled in from the PDF. Check it before you send it.${
+            isNew ? ` It looks like the ${itemTitle({ maker, name })}, which isn't in the list yet.` : ""
+          }`,
+    );
+  }
+
   function show() {
     const chosen = input.current?.files?.[0];
     const error = chosen && problemWith(chosen);
     if (error && input.current) input.current.value = "";
     setFile(error ? undefined : chosen);
     setState({ error });
+    stopReading();
+    fill();
+    if (chosen && !error) void read(chosen);
   }
 
   // A file can be chosen before this script loads, which fires no change event here.
   useEffect(() => {
     if (input.current?.files?.length) show();
+    return () => reading.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, after loading
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -42,10 +123,11 @@ export function UploadForm({ items }: { items: Item[] }) {
 
     const query = new URLSearchParams({ file_name: file.name.slice(-255) });
     for (const [name, value] of new FormData(form)) {
-      if (details.includes(name) && typeof value === "string" && value.trim()) {
+      if (isDetail(name) && typeof value === "string" && value.trim()) {
         query.set(name, value.trim());
       }
     }
+    stopReading();
     setState({ sending: true });
     const response = await fetch(`/api/uploads?${query}`, {
       method: "POST",
@@ -57,6 +139,7 @@ export function UploadForm({ items }: { items: Item[] }) {
       return setState({ error: uploadError(body?.error ?? "") });
     }
     form.reset();
+    filled.current = {};
     setFile(undefined);
     setState({ sent: true });
     router.refresh();
@@ -91,6 +174,9 @@ export function UploadForm({ items }: { items: Item[] }) {
           onChange={show}
         />
       </label>
+      <p role="status" className="empty:hidden">
+        {filling}
+      </p>
       {state.error && (
         <p role="alert" className={errorClass}>
           {state.error}

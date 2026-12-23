@@ -9,6 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from synthkb.answers import router as answers_router
 from synthkb.auth import CurrentAdmin
 from synthkb.catalog import router as catalog_router
+from synthkb.details import router as details_router
 from synthkb.documents import router as documents_router
 from synthkb.extract import (
     Extractor,
@@ -33,6 +34,7 @@ def create_app(
     app = FastAPI()
     app.include_router(answers_router)
     app.include_router(catalog_router)
+    app.include_router(details_router)
     app.include_router(documents_router)
     app.include_router(requests_router)
     app.include_router(search_router)
