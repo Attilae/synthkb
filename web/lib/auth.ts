@@ -72,6 +72,9 @@ export const auth = betterAuth({
     customRules: { "/sign-up/email": { window: HOUR, max: 10 } },
   },
   advanced: {
+    // Railway sets x-real-ip. Without an address, all visitors would share one
+    // rate limit. Next.js sets the other one when there is no proxy.
+    ipAddress: { ipAddressHeaders: ["x-real-ip", "x-forwarded-for"] },
     // Answer before the email is sent, so the time does not tell whether an
     // address has an account. Failures are logged.
     backgroundTasks: {

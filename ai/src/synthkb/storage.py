@@ -43,7 +43,11 @@ def storage_from_env() -> S3Storage:
         "s3",
         endpoint_url=os.environ.get("S3_ENDPOINT_URL") or None,
         config=Config(
-            s3={"addressing_style": "path"},
+            s3={"addressing_style": os.environ.get("S3_ADDRESSING_STYLE") or "path"},
+            # Newer checksums are not supported by every S3-compatible service.
+            # Workers compare the SHA-256 of what they read.
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
             connect_timeout=5,
             read_timeout=60,
             retries={"mode": "standard", "max_attempts": 3},

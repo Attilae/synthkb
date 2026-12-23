@@ -2,6 +2,7 @@
 
 import io
 import json
+import signal
 
 import boto3
 import httpx
@@ -9,7 +10,7 @@ import pytest
 from moto import mock_aws
 
 from pdfs import write_pdf
-from synthkb import parse
+from synthkb import cli, parse
 from synthkb.chunk import MAX_CHARACTERS, OVERLAP, chunk_pages, split_text
 from synthkb.embed import (
     BATCH_SIZE,
@@ -20,7 +21,7 @@ from synthkb.embed import (
 from synthkb.extract import ManualPage
 from synthkb.models import EMBEDDING_DIMENSIONS
 from synthkb.parse import ParseError, parse_pdf
-from synthkb.storage import S3Storage
+from synthkb.storage import S3Storage, storage_from_env
 
 
 def pdf_bytes(tmp_path, pages) -> bytes:
@@ -94,6 +95,44 @@ def test_s3_storage_round_trips(monkeypatch) -> None:
         storage = S3Storage(client, "manuals")
         storage.put("documents/x.pdf", io.BytesIO(b"%PDF-"))
         assert storage.get("documents/x.pdf") == b"%PDF-"
+
+
+@pytest.mark.parametrize(
+    ("style", "address"),
+    [("", "https://s3.test/manuals/a.pdf"), ("virtual", "https://manuals.s3.test/a.pdf")],
+)
+def test_the_bucket_can_be_in_the_path_or_the_host(monkeypatch, style, address) -> None:
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(name, "test")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "auto")
+    monkeypatch.setenv("S3_BUCKET", "manuals")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://s3.test")
+    monkeypatch.setenv("S3_ADDRESSING_STYLE", style)
+    client = storage_from_env.__wrapped__()._client
+    params = {"Bucket": "manuals", "Key": "a.pdf"}
+    url = client.generate_presigned_url("get_object", Params=params)
+    assert url.split("?")[0] == address
+
+
+def test_the_worker_finishes_its_job_before_it_stops(monkeypatch) -> None:
+    finished = []
+
+    def job(*_: object) -> bool:
+        signal.raise_signal(signal.SIGTERM)
+        finished.append(True)
+        return True
+
+    for name in ("get_engine", "storage_from_env", "embedders_from_env"):
+        monkeypatch.setattr(cli, name, lambda: None)
+    monkeypatch.setattr(cli, "specs_reader", lambda *_: None)
+    monkeypatch.setattr(cli, "fill_embeddings", lambda *_: iter(()))
+    monkeypatch.setattr(cli, "run_next_job", job)
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        cli.worker()
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert finished == [True]
 
 
 def voyage(handler) -> VoyageEmbedder:

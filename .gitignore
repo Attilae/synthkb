@@ -3,3 +3,6 @@
 !.env.example
 .DS_Store
 .codegraph/
+
+# Installed for .railway/railway.ts; see docs/deployment.md
+/node_modules
