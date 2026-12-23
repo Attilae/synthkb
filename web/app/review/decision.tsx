@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useActionState, useId, useState } from "react";
+import { type ReactNode, useActionState, useEffect, useId, useState } from "react";
 import {
   buttonClass,
   dangerButtonClass,
@@ -9,7 +9,7 @@ import {
   inputClass,
   outlineButtonClass,
 } from "@/components/styles";
-import { type Item, itemKinds, itemTitle } from "@/lib/uploads";
+import { type Item, itemKinds, itemTitle, type ManualDetails } from "@/lib/uploads";
 import { approve, reject, retry, withdraw } from "./actions";
 
 function Problem({ children }: { children?: string }) {
@@ -22,12 +22,30 @@ function Problem({ children }: { children?: string }) {
 }
 
 /** Give it a key per submission, so nothing typed for one carries over to the next. */
-export function Decision(props: { submissionId: number; itemId: number | null; items: Item[] }) {
+export function Decision(props: {
+  submissionId: number;
+  documentId: number;
+  itemId: number | null;
+  items: Item[];
+}) {
+  const { documentId } = props;
   const [rejecting, setRejecting] = useState(false);
+  const [details, setDetails] = useState<ManualDetails | "reading" | "failed">("reading");
+
+  // Usually saved at upload. If not, the PDF is read now, which takes a few seconds.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/documents/${documentId}/details`, { method: "POST", signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : "failed"))
+      .catch(() => "failed")
+      .then((result) => !controller.signal.aborted && setDetails(result));
+    return () => controller.abort();
+  }, [documentId]);
+
   return rejecting ? (
     <Reject submissionId={props.submissionId} cancel={() => setRejecting(false)} />
   ) : (
-    <Approve {...props} startReject={() => setRejecting(true)} />
+    <Approve {...props} details={details} startReject={() => setRejecting(true)} />
   );
 }
 
@@ -35,25 +53,49 @@ function Approve({
   submissionId,
   itemId,
   items,
+  details,
   startReject,
 }: {
   submissionId: number;
   itemId: number | null;
   items: Item[];
+  details: ManualDetails | "reading" | "failed";
   startReject: () => void;
 }) {
   const [state, action, pending] = useActionState(approve, {});
-  const [choice, setChoice] = useState(itemId === null ? "new" : "existing");
-  // Kept in state: React resets a form's own values after its action, even a refused one.
-  const [draft, setDraft] = useState({ maker: "", name: "", kind: "module", item: itemId ?? "" });
-  const set = (field: keyof typeof draft) => (event: { target: { value: string } }) =>
-    setDraft({ ...draft, [field]: event.target.value });
+  const found = typeof details === "string" ? null : details;
+  // The uploader's choice comes before what the PDF seems to be about.
+  const known = itemId ?? items.find(({ id }) => id === found?.item_id)?.id;
+  // Only what the admin changed, so details that arrive later never replace it. Kept in
+  // state: React resets a form's own values after its action, even a refused one.
+  const [edits, setEdits] = useState<Partial<Record<"maker" | "name" | "kind" | "item", string>>>({});
+  const [chosen, setChoice] = useState<"new" | "existing">();
+  const choice = chosen ?? (known === undefined ? "new" : "existing");
+  const draft = {
+    maker: found?.maker ?? "",
+    name: found?.name ?? "",
+    kind: found?.kind ?? "module",
+    item: known ?? "",
+    ...edits,
+  };
+  const set = (field: keyof typeof edits) => (event: { target: { value: string } }) => {
+    setEdits({ ...edits, [field]: event.target.value });
+    // Details that arrive while someone types must not switch to the other choice.
+    setChoice(choice);
+  };
+  const note =
+    details === "reading"
+      ? "Reading the PDF to fill in the form…"
+      : !found?.maker && !found?.name
+        ? "The PDF's maker and name could not be read. Fill them in yourself."
+        : "Filled in from the PDF. Check it before you approve.";
   const radio = "flex min-h-11 items-center gap-2.5";
 
   return (
     <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="submission_id" value={submissionId} />
       <input type="hidden" name="item" value={choice} />
+      <p role="status">{note}</p>
       <fieldset className="flex flex-col gap-3">
         <legend className="pb-1 text-lg font-bold">Which item is it?</legend>
         <label className={radio}>

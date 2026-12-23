@@ -55,8 +55,9 @@ export default defineRailway(({ shared }) => {
     preDeploy: "alembic upgrade head",
     healthcheck: "/health",
     replicas,
-    // An answer can take a minute.
-    deploy: { drainingSeconds: 90, ...memory(1) },
+    // An answer can take a minute. It reads one uploaded PDF at a time, which may
+    // use 2 GB.
+    deploy: { drainingSeconds: 90, ...memory(3) },
     env: {
       ...aiEnv,
       PORT: "8000",

@@ -83,7 +83,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers` and `expenses`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -106,6 +106,17 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
+
+### Filling in the forms
+
+`details.py` suggests the maker, name, kind, revision, language, link and rights note of a PDF, for the upload form and the review form.
+
+- `POST /documents/details` reads a file when it is attached, before it is uploaded, and does not keep it. `POST /documents/{id}/details` is for admins. Both return what is saved in `manual_readings` under the file's SHA-256, so a file is normally paid for once. The review form reads the PDF itself if nothing was saved.
+- Only suggestions: they never go to `documents` or `items` without a person sending the form. The forms must not overwrite what someone typed.
+- The revision, link and rights note are dropped unless they are printed in the pages that were read. The maker and name are not checked, because they are often only a logo.
+- Only the first 6 and last 2 pages are parsed, one file at a time in the API, in the same limited child process as in the worker. That is why the API may use 3 GB on Railway.
+- Users get 30 readings in 24 hours, failed ones included; admins have no limit of their own. `DAILY_LIMIT_USD` counts them all.
+- Don't list the known makers in the prompt: the model then picks one of them for other makers' manuals. `known_maker` matches the spelling afterwards.
 
 ### Specs and item pages
 
@@ -177,7 +188,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
 - `lib/answers.ts` mirrors the responses of `answers.py`, and `lib/requests.ts` those of `request_routes.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
 - `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
-- Uploads go through the route handler `app/api/uploads`, which streams the body; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` there is also the CSRF protection, so don't loosen it.
+- Uploads go through the route handlers in `app/api/uploads`, which stream the body with `lib/send-pdf.ts`; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` in `lib/send-pdf.ts` is also the CSRF protection, so don't loosen it.
 - `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.
 - People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
 - The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.

@@ -6,6 +6,7 @@ import re
 import httpx
 
 from synthkb.answers import Writer, openrouter_writer
+from synthkb.details import DetailsReader, ManualDetails, openrouter_reader
 from synthkb.openrouter import OpenRouterExtractor
 
 FIELDS = {"hp": r"(\d+) ?HP", "current_plus_12v_ma": r"(\d+) ?mA"}
@@ -56,3 +57,24 @@ def fake_writer() -> Writer:
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     return openrouter_writer(client, "fake", ["fake"])
+
+
+def fake_details_reader() -> DetailsReader:
+    """Reads "Field: value;" by pattern, and refuses "unreadable" text."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        text = json.loads(request.content)["messages"][1]["content"]
+        if "unreadable" in text:
+            return httpx.Response(400)
+        found = {
+            name: re.search(rf"{name}: (.*?);", text)
+            for name in ManualDetails.model_fields
+        }
+        details = {name: match and match[1] for name, match in found.items()}
+        choice = {"finish_reason": "stop", "message": {"content": json.dumps(details)}}
+        return httpx.Response(
+            200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return openrouter_reader(client, "fake", ["fake"])

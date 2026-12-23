@@ -174,6 +174,7 @@ function Selected({
         {submission.status === "pending_review" ? (
           <Decision
             submissionId={submission.id}
+            documentId={document.id}
             itemId={document.item?.id ?? null}
             items={items}
           />
