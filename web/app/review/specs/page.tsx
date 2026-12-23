@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/session";
 import type { SpecsDetail, SpecsReview } from "@/lib/specs";
 import { languageName, uploadTitle } from "@/lib/uploads";
 import { ReviewBar } from "../review-bar";
+import { ReviewList } from "../review-list";
 import { SpecsEditor } from "./specs-editor";
 
 export const metadata: Metadata = { title: "Check specs | Synth KB" };
@@ -45,25 +46,22 @@ async function Specs({ searchParams }: Pick<PageProps<"/review/specs">, "searchP
         </p>
       ) : (
         <div className="mx-auto grid w-full max-w-[1400px] grow lg:grid-cols-[230px_minmax(0,1fr)]">
-          <nav aria-label="Manuals" className="border-line lg:border-r">
-            {list.length === 0 && <p className="px-6 py-6 lg:px-5">Nothing left to check.</p>}
-            <ul>
-              {list.map((row) => (
-                <li key={row.document.id} className="border-b border-line">
-                  <Link
-                    href={`/review/specs?document=${row.document.id}`}
-                    aria-current={row.document.id === detail?.document.id ? "true" : undefined}
-                    className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
-                  >
-                    <span className="text-[17px] font-bold wrap-anywhere">
-                      {uploadTitle(row.document)}
-                    </span>
-                    <span>{states[row.state]}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <ReviewList label="Manuals" count={list.length} empty="Nothing left to check.">
+            {list.map((row) => (
+              <li key={row.document.id} className="border-b border-line">
+                <Link
+                  href={`/review/specs?document=${row.document.id}`}
+                  aria-current={row.document.id === detail?.document.id ? "true" : undefined}
+                  className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
+                >
+                  <span className="text-[17px] font-bold wrap-anywhere">
+                    {uploadTitle(row.document)}
+                  </span>
+                  <span>{states[row.state]}</span>
+                </Link>
+              </li>
+            ))}
+          </ReviewList>
           {detail && (
             <SpecsEditor
               // A new draft arrives when the state changes, and replaces the form.

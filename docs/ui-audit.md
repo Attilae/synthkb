@@ -193,6 +193,8 @@ Findings 2, 10, 13.
 
 Findings 7, 8, 9.
 
+**Built on `feat/admin-review`, December 24, 2026.** A draft is dropped when the specs it was made from have changed, so it never overwrites someone else's correction unnoticed. The list of requests folds on phones too.
+
 1. `specs-editor.tsx`: keep the draft in `sessionStorage` by document and state. Restore it with a short note and a "Discard changes" button. Clear it after saving.
 2. On phones, collapse the list to the current entry, and put a link to the PDF above the form in place of the tall frame. Desktop keeps its columns.
 3. Rename "Show more" to "Next 50" and add "Back to the first 50".

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { linkClass } from "@/components/styles";
+import { linkClass, outlineButtonClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { requireAdmin } from "@/lib/session";
 import {
@@ -12,7 +12,9 @@ import {
 } from "@/lib/uploads";
 import { userNames } from "@/lib/users";
 import { Decision, Retry, Withdraw } from "./decision";
+import { PdfFrame } from "./pdf-frame";
 import { ReviewBar, reviewTabs } from "./review-bar";
+import { ReviewList } from "./review-list";
 
 export const metadata: Metadata = { title: "Review uploads | Synth KB" };
 
@@ -26,6 +28,8 @@ export default function ReviewPage({ searchParams }: PageProps<"/review">) {
   );
 }
 
+const PAGE = 50;
+
 type SubmissionPage = { submissions: Submission[]; next_after: number | null };
 
 const digits = (value: string | string[] | undefined) =>
@@ -37,6 +41,8 @@ function link(params: Record<string, string | number | undefined>) {
   return `/review?${query}`;
 }
 
+const pageLink = `${linkClass} inline-flex min-h-11 items-center`;
+
 const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 
 async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams">) {
@@ -45,7 +51,7 @@ async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams
   const status = reviewTabs.find(([key]) => key === params.status)?.[0] ?? "pending_review";
   const after = digits(params.after);
   const [page, items] = await Promise.all([
-    aiGet<SubmissionPage>(user, `/submissions?status=${status}&limit=50${after ? `&after=${after}` : ""}`),
+    aiGet<SubmissionPage>(user, `/submissions?status=${status}&limit=${PAGE}${after ? `&after=${after}` : ""}`),
     aiGet<Item[]>(user, "/items"),
   ]);
   if (!page || !items) {
@@ -64,37 +70,46 @@ async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams
     <>
       <ReviewBar user={user} current={status} />
       <div className="mx-auto grid w-full max-w-[1400px] grow lg:grid-cols-[250px_minmax(0,1fr)_340px]">
-        <nav aria-label="Uploads" className="border-line lg:border-r">
-          {submissions.length === 0 && <p className="px-6 py-6">Nothing here.</p>}
-          <ul>
-            {submissions.map((submission) => (
-              <li key={submission.id} className="border-b border-line">
-                <Link
-                  href={link({ status, after, id: submission.id })}
-                  aria-current={submission === current ? "true" : undefined}
-                  className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
-                >
-                  <span className="text-[17px] font-bold wrap-anywhere">
-                    {uploadTitle(submission.document)}
-                  </span>
-                  <span>
-                    {submission.document.status === "failed"
-                      ? "Failed, needs a retry"
-                      : `${names.get(submission.submitted_by) ?? "Unknown user"}, ${day.format(new Date(submission.created_at))}`}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {page.next_after !== null && (
-            <Link
-              href={link({ status, after: page.next_after })}
-              className={`${linkClass} inline-flex min-h-11 items-center px-6 lg:px-5`}
-            >
-              Show more
-            </Link>
-          )}
-        </nav>
+        <ReviewList
+          label="Uploads"
+          count={submissions.length}
+          empty="Nothing here."
+          footer={
+            (after || page.next_after !== null) && (
+              <p className="flex flex-col items-start px-6 py-2 lg:px-5">
+                {page.next_after !== null && (
+                  <Link href={link({ status, after: page.next_after })} className={pageLink}>
+                    Next {PAGE}
+                  </Link>
+                )}
+                {after && (
+                  <Link href={link({ status })} className={pageLink}>
+                    Back to the first {PAGE}
+                  </Link>
+                )}
+              </p>
+            )
+          }
+        >
+          {submissions.map((submission) => (
+            <li key={submission.id} className="border-b border-line">
+              <Link
+                href={link({ status, after, id: submission.id })}
+                aria-current={submission === current ? "true" : undefined}
+                className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
+              >
+                <span className="text-[17px] font-bold wrap-anywhere">
+                  {uploadTitle(submission.document)}
+                </span>
+                <span>
+                  {submission.document.status === "failed"
+                    ? "Failed, needs a retry"
+                    : `${names.get(submission.submitted_by) ?? "Unknown user"}, ${day.format(new Date(submission.created_at))}`}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ReviewList>
         {current && (
           <Selected
             key={current.id}
@@ -131,15 +146,11 @@ function Selected({
   return (
     <>
       <section aria-label="Manual" className="flex flex-col gap-2 bg-desk p-4">
-        <iframe
-          src={file}
-          title={`PDF: ${title}`}
-          className="h-[70vh] min-h-96 w-full grow bg-background"
-        />
+        <PdfFrame src={file} title={`PDF: ${title}`} className="h-[70vh] grow" />
         <a
           href={file}
           target="_blank"
-          className={`${linkClass} inline-flex min-h-11 items-center self-start`}
+          className={`${outlineButtonClass} self-start`}
         >
           Open the PDF in a new tab
         </a>
