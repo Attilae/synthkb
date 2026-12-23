@@ -11,6 +11,7 @@ import {
 } from "@/lib/requests";
 import { requireAdmin } from "@/lib/session";
 import { ReviewBar } from "../review-bar";
+import { ReviewList } from "../review-list";
 import { Decisions } from "./decisions";
 
 export const metadata: Metadata = { title: "Review requests | Synth KB" };
@@ -54,32 +55,35 @@ async function Requests({ searchParams }: Pick<PageProps<"/review/requests">, "s
     <>
       <ReviewBar user={user} current="requests" />
       <div className="mx-auto grid w-full max-w-[1400px] grow lg:grid-cols-[320px_minmax(0,1fr)]">
-        <nav aria-label="Requests" className="border-line lg:border-r">
-          {list.length === 0 && <p className="px-6 py-6">Nothing here.</p>}
-          <ul>
-            {list.map((request) => (
-              <li key={request.id} className="border-b border-line">
-                <Link
-                  href={`/review/requests?id=${request.id}`}
-                  aria-current={request === current ? "true" : undefined}
-                  className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel"
-                >
-                  <span className="text-[17px] font-bold wrap-anywhere">
-                    {requestTitle(request)}
-                  </span>
-                  <span>
-                    {states[request.status]}, {voteCount(request.votes)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {board.total > active.length && (
-            <p className="px-6 py-4 text-muted">
-              Showing the {active.length} with the most votes, of {board.total}.
-            </p>
-          )}
-        </nav>
+        <ReviewList
+          label="Requests"
+          count={list.length}
+          empty="Nothing here."
+          footer={
+            board.total > active.length && (
+              <p className="px-6 py-4 text-muted">
+                Showing the {active.length} with the most votes, of {board.total}.
+              </p>
+            )
+          }
+        >
+          {list.map((request) => (
+            <li key={request.id} className="border-b border-line">
+              <Link
+                href={`/review/requests?id=${request.id}`}
+                aria-current={request === current ? "true" : undefined}
+                className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel"
+              >
+                <span className="text-[17px] font-bold wrap-anywhere">
+                  {requestTitle(request)}
+                </span>
+                <span>
+                  {states[request.status]}, {voteCount(request.votes)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ReviewList>
         {current && (
           <Selected
             key={current.id}

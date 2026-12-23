@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { ai, expect, field, makeAdmin, publish, signUp, test } from "./helpers";
+import { ai, expect, field, makeAdmin, pdf, publish, query, signUp, test } from "./helpers";
 
 /** Wait for the worker, which publishes a manual first and reads its specs next. */
 async function waitForSpecs(documentId: number, state: string) {
@@ -117,4 +117,116 @@ test("an admin adds other names, and misspellings get a suggestion", async ({ pa
   await expect(field(page, "Other names")).toHaveValue(`nick${id}`);
   await page.goto(`/?q=nick${id}`);
   await expect(link).toBeVisible();
+});
+
+test("unsaved corrections survive opening another manual", async ({ page }) => {
+  const names = [0, 1].map(() => `Panel${randomUUID().slice(0, 8)}`);
+  const [first, second] = [
+    await publish(names[0], "Width 20 HP, power 60 mA"),
+    await publish(names[1], "Width 8 HP"),
+  ];
+  await waitForSpecs(first, "ready");
+  await waitForSpecs(second, "ready");
+  await makeAdmin(await signUp(page));
+  const width = page.getByRole("textbox", { name: "Width", exact: true });
+  const note = page.getByText("These are your unsaved changes from earlier.");
+  const open = async (name: string) => {
+    await page.getByRole("navigation", { name: "Manuals" }).getByText(name).click();
+    await expect(page.getByRole("heading", { name: `E2E ${name}` })).toBeVisible();
+  };
+  await page.goto(`/review/specs?document=${first}`);
+  await width.fill("22");
+  await expect(note).toHaveCount(0);
+  await open(names[1]);
+  await expect(width).toHaveValue("8");
+  await open(names[0]);
+  await expect(width).toHaveValue("22");
+  await expect(note).toBeVisible();
+  await page.reload();
+  await expect(width).toHaveValue("22");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(width).toHaveValue("20");
+  await expect(note).toHaveCount(0);
+
+  // Once saved, the draft is gone.
+  await width.fill("24");
+  await page.getByRole("button", { name: "Publish specs" }).click();
+  await expect(page).toHaveURL("/review/specs");
+  await page.goto(`/review/specs?document=${first}`);
+  await expect(width).toHaveValue("24");
+  await expect(note).toHaveCount(0);
+});
+
+test("long lists of uploads have pages, with a way back", async ({ page }) => {
+  await query(
+    `WITH added AS (
+       INSERT INTO documents (sha256, status, uploaded_by, file_name)
+       SELECT encode(sha256((random()::text || n)::bytea), 'hex'), 'rejected', 'e2e', 'old.pdf'
+       FROM generate_series(1, 51) n RETURNING id
+     )
+     INSERT INTO submissions (document_id, submitted_by, status, reviewed_by, reason)
+     SELECT id, 'e2e', 'rejected', 'e2e', 'Old' FROM added`,
+    [],
+  );
+  await makeAdmin(await signUp(page));
+  await page.goto("/review?status=rejected");
+  const entries = page.getByRole("navigation", { name: "Uploads" }).getByRole("listitem");
+  await expect(entries).toHaveCount(50);
+  const back = page.getByRole("link", { name: "Back to the first 50" });
+  await expect(back).toHaveCount(0);
+  await page.getByRole("link", { name: "Next 50" }).click();
+  await expect(page).toHaveURL(/after=/);
+  await back.click();
+  await expect(page).toHaveURL("/review?status=rejected");
+  await expect(entries).toHaveCount(50);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("an admin reaches the form without scrolling past the list and the PDF", async ({ page }) => {
+    const name = `Panel${randomUUID().slice(0, 8)}`;
+    const other = `Panel${randomUUID().slice(0, 8)}`;
+    const document = await publish(name, "Width 20 HP");
+    await waitForSpecs(document, "ready");
+    await waitForSpecs(await publish(other, "Width 8 HP"), "ready");
+    for (const file of [name, other]) {
+      const sent = await ai("user", `/documents?file_name=${file}.pdf`, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: pdf(`waiting ${file}`),
+      });
+      expect(sent.ok).toBe(true);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await makeAdmin(await signUp(page));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const loaded: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/file")) loaded.push(request.url());
+    });
+
+    await page.goto(`/review/specs?document=${document}`);
+    const width = page.getByRole("textbox", { name: "Width", exact: true });
+    await expect(width).toBeVisible();
+    expect((await width.boundingBox())!.y).toBeLessThan(2 * 844);
+    const entries = page.getByRole("navigation", { name: "Manuals" }).getByRole("listitem");
+    await expect(entries).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Open the page for Width" })).toHaveAttribute(
+      "href",
+      `/api/documents/${document}/file#page=1`,
+    );
+    const toggle = page.getByRole("button", { name: /Show all \d+ in this list/ });
+    await toggle.click();
+    await entries.filter({ hasText: other }).click();
+    await expect(page.getByRole("heading", { name: `E2E ${other}` })).toBeVisible();
+    await expect(entries).toHaveCount(1);
+
+    await page.goto("/review");
+    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeVisible();
+    expect((await approve.boundingBox())!.y).toBeLessThan(2 * 844);
+    await expect(page.getByRole("link", { name: "Open the PDF in a new tab" })).toBeVisible();
+    expect(loaded).toEqual([]);
+  });
 });

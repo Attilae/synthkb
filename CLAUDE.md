@@ -198,6 +198,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
 - Uploads go through the route handlers in `app/api/uploads`, which stream the body with `lib/send-pdf.ts`; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` in `lib/send-pdf.ts` is also the CSRF protection, so don't loosen it.
 - `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.
+- `useDraft` in `lib/draft-store.ts` keeps unsaved spec corrections for as long as the tab is open. A draft only counts for the values it was made from.
+- On phones, `ReviewList` shows only the current entry, which it finds by `aria-current="true"`, and `PdfFrame` leaves the PDF out. Hiding it with CSS is not enough: browsers load it anyway.
 - People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
 - The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.
 - On yellow, use `strongInputClass`: the grey field border is too faint there. On black, set `--focus-ring` to a colour that shows, as the review bar does.

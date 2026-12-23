@@ -2,7 +2,9 @@
 
 import { useState, useTransition, type FormEvent } from "react";
 import { buttonClass, errorClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
-import { fromDraft, type SpecsDetail, specFields, toDraft } from "@/lib/specs";
+import { useDraft } from "@/lib/draft-store";
+import { fromDraft, type SpecsDetail, type SpecsDraft, specFields, toDraft } from "@/lib/specs";
+import { PdfFrame } from "../pdf-frame";
 import { reviewSpecs, type SpecsAction } from "./actions";
 
 const small = `${inputClass} px-2.5`;
@@ -17,11 +19,24 @@ export function SpecsEditor({
   facts: string;
 }) {
   const { document, state, reviewed, other_manual_in_use } = detail;
-  const [draft, setDraft] = useState(() => toDraft(detail.specs));
+  const [original] = useState(() => toDraft(detail.specs));
+  const [unsaved, keepUnsaved] = useDraft<SpecsDraft>(
+    `specs ${document.id}`,
+    JSON.stringify([state, reviewed, original]),
+  );
+  const draft = unsaved ?? original;
+  // Typing here is no surprise. Finding changes from earlier is.
+  const [startedHere, setStartedHere] = useState(false);
+  const restored = unsaved !== undefined && !startedHere;
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string>();
   const [pending, startTransition] = useTransition();
   const file = `/api/documents/${document.id}/file`;
+
+  function setDraft(next: SpecsDraft) {
+    if (!unsaved) setStartedHere(true);
+    keepUnsaved(JSON.stringify(next) === JSON.stringify(original) ? undefined : next);
+  }
 
   function run(action: SpecsAction) {
     setError(undefined);
@@ -50,6 +65,7 @@ export function SpecsEditor({
 
   /** A page number with a button that opens it in the viewer. */
   function pageInput(name: string, value: string, change: (page: string) => void) {
+    const isPage = /^[1-9]\d*$/.test(value);
     return (
       <span className="flex items-center gap-1">
         <input
@@ -62,12 +78,21 @@ export function SpecsEditor({
         <button
           type="button"
           aria-label={`Show the page for ${name}`}
-          disabled={!/^[1-9]\d*$/.test(value)}
+          disabled={!isPage}
           onClick={() => setPage(Number(value))}
-          className={`${linkClass} min-h-11 px-1.5 disabled:invisible`}
+          className={`${linkClass} min-h-11 px-1.5 disabled:invisible max-lg:hidden`}
         >
           Show
         </button>
+        {/* Phones have no viewer beside the form. */}
+        <a
+          href={isPage ? `${file}#page=${value}` : undefined}
+          target="_blank"
+          aria-label={`Open the page for ${name}`}
+          className={`${linkClass} inline-flex min-h-11 items-center px-1.5 lg:hidden ${isPage ? "" : "invisible"}`}
+        >
+          Open
+        </a>
       </span>
     );
   }
@@ -75,18 +100,33 @@ export function SpecsEditor({
   return (
     <div className="grid min-w-0 xl:grid-cols-[minmax(0,1fr)_480px]">
       <section aria-label="Manual" className="flex flex-col gap-2 bg-desk p-4">
-        <iframe
+        <PdfFrame
           // PDF viewers ignore a changed page in the address, so load it again.
           key={page}
           src={`${file}#page=${page}`}
           title={`PDF: ${title}`}
-          className="h-[75vh] min-h-96 w-full bg-background xl:sticky xl:top-4"
+          className="h-[75vh] xl:sticky xl:top-4"
         />
+        <a href={file} target="_blank" className={`${outlineButtonClass} self-start lg:hidden`}>
+          Open the PDF in a new tab
+        </a>
       </section>
       <form onSubmit={save} aria-label="Specs" className="flex min-w-0 flex-col gap-6 p-6">
         <div className="flex flex-col gap-2">
           <h2 className="heading text-2xl wrap-anywhere">{title}</h2>
           <p>{facts}</p>
+          {restored && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-panel px-3.5 py-2">
+              <p role="status">These are your unsaved changes from earlier.</p>
+              <button
+                type="button"
+                onClick={() => keepUnsaved(undefined)}
+                className="min-h-11 font-semibold underline underline-offset-4"
+              >
+                Discard changes
+              </button>
+            </div>
+          )}
           {state === "ready" && !reviewed && (
             <p>
               A model read these from the manual. Compare each one with its page before you publish
