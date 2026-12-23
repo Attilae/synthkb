@@ -9,14 +9,19 @@ from typing import Annotated
 
 import typer
 from sqlalchemy import Engine
+from sqlalchemy.orm import Session
 
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
+from synthkb.extract import ManualPage
 from synthkb.inspect import inspect_pdf
 from synthkb.jobs import SpecsReader, fill_embeddings, run_next_job
 from synthkb.mail import mailer_from_env
+from synthkb.models import ExpenseKind
 from synthkb.notices import send_next_notice
 from synthkb.openrouter import openrouter_from_env
+from synthkb.specs import ItemSpecs
+from synthkb.spending import reserve, settle
 from synthkb.storage import storage_from_env
 
 POLL_SECONDS = 2
@@ -39,14 +44,26 @@ def inspect(
     typer.echo(inspect_pdf(manual))
 
 
-def specs_reader(runner: asyncio.Runner) -> SpecsReader | None:
+def specs_reader(runner: asyncio.Runner, engine: Engine) -> SpecsReader | None:
     """Every call shares the runner's event loop, as the HTTP client needs."""
     try:
         extractor = openrouter_from_env()
     except RuntimeError as exc:
         logging.warning("specs will not be extracted: %s", exc)
         return None
-    return lambda pages: runner.run(extractor.extract_specs(pages))
+
+    def read(pages: list[ManualPage]) -> ItemSpecs:
+        with Session(engine) as session:
+            expense = reserve(session, ExpenseKind.SPECS)
+            session.commit()
+            expense_id = expense.id
+        reply = runner.run(extractor.extract(pages))
+        with Session(engine) as session:
+            settle(session, expense_id, reply.cost)
+            session.commit()
+        return reply.output
+
+    return read
 
 
 def notice_sender(engine: Engine) -> Callable[[], bool]:
@@ -73,7 +90,7 @@ def worker(
     logging.getLogger("httpx").setLevel(logging.WARNING)
     engine, storage, embedders = get_engine(), storage_from_env(), embedders_from_env()
     with asyncio.Runner() as runner:
-        read_specs = specs_reader(runner)
+        read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS

@@ -47,6 +47,11 @@ class DocumentStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class ExpenseKind(StrEnum):
+    ANSWER = "answer"
+    SPECS = "specs"
+
+
 class SubmissionStatus(StrEnum):
     """The review decision. Ingestion progress lives on the document."""
 
@@ -187,6 +192,8 @@ class Document(Record, Updated, Base):
     )
     # Set once an admin has confirmed these specs or decided not to use them.
     specs_reviewed_by: Mapped[str | None]
+    # The reason is on the submission, where the uploader sees it.
+    withdrawn_by: Mapped[str | None]
 
     item: Mapped[Item | None] = relationship(
         back_populates="documents", foreign_keys=[item_id]
@@ -353,6 +360,20 @@ class Answer(Record, Base):
         ),
         # For counting someone's questions of the last day.
         Index("ix_answers_user_id_created_at", "user_id", "created_at"),
+    )
+
+
+class Expense(Record, Base):
+    """What one call to a model cost in US dollars; see spending.py."""
+
+    __tablename__ = "expenses"
+
+    kind: Mapped[ExpenseKind] = mapped_column(text_enum(ExpenseKind, "kind"))
+    cost: Mapped[float]
+
+    __table_args__ = (
+        CheckConstraint("cost >= 0", name="cost_not_negative"),
+        Index("ix_expenses_created_at", "created_at"),
     )
 
 

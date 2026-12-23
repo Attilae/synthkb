@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { signUpIsOpen } from "@/lib/invite-plugin";
 import { getCurrentUser } from "@/lib/session";
 import { NavLink } from "./nav-link";
 import { SignOutButton } from "./sign-out-button";
@@ -33,7 +34,7 @@ async function Account() {
     return (
       <>
         <NavLink href="/sign-in">Sign in</NavLink>
-        <NavLink href="/sign-up">Create account</NavLink>
+        {signUpIsOpen() && <NavLink href="/sign-up">Create account</NavLink>}
       </>
     );
   }

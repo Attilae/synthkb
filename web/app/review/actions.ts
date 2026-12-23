@@ -10,6 +10,7 @@ const messages: Record<string, string> = {
   already_reviewed: "Someone has already reviewed this upload. Reload the page.",
   item_exists: "That item already exists. Choose it from the items we have.",
   item_not_found: "That item no longer exists. Choose another one.",
+  not_withdrawable: "It is no longer published. Reload the page.",
   already_running: "It is already being prepared. Reload the page.",
 };
 
@@ -57,6 +58,14 @@ export async function reject(_: ReviewState, form: FormData): Promise<ReviewStat
   const state = await send(`/submissions/${number(form.get("submission_id"))}/reject`, { reason });
   if (state.error) return state;
   redirect("/review");
+}
+
+export async function withdraw(_: ReviewState, form: FormData): Promise<ReviewState> {
+  const reason = text(form, "reason");
+  if (!reason) return { error: "Give a reason first." };
+  const state = await send(`/documents/${number(form.get("document_id"))}/withdraw`, { reason });
+  if (state.error) return state;
+  redirect(`/review?status=approved&id=${number(form.get("submission_id"))}`);
 }
 
 export async function retry(_: ReviewState, form: FormData): Promise<ReviewState> {

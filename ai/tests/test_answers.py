@@ -3,15 +3,16 @@
 import hashlib
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from fake_embeddings import VOYAGE, fake_reranker
-from synthkb import answers
+from synthkb import answers, spending
 from synthkb.answers import (
     DraftAnswer,
     Source,
@@ -23,7 +24,7 @@ from synthkb.answers import (
 from synthkb.api import create_app
 from synthkb.database import get_session
 from synthkb.embed import embedders_from_env
-from synthkb.models import Answer, Chunk, Document, Item
+from synthkb.models import Answer, Chunk, Document, Expense, ExpenseKind, Item
 from synthkb.openrouter import Reply
 from synthkb.rerank import reranker_from_env, voyage_reranker
 from tokens import SECRET, auth
@@ -347,6 +348,62 @@ def test_parallel_questions_cannot_pass_the_limit(
     with ThreadPoolExecutor(6) as pool:
         codes = list(pool.map(lambda _: ask(client).status_code, range(6)))
     assert sorted(codes) == [201, 201, 429, 429, 429, 429]
+
+
+def costs(engine) -> list[float]:
+    with Session(engine) as session:
+        return list(session.scalars(select(Expense.cost).order_by(Expense.id)))
+
+
+def test_every_attempt_is_paid_for(client, engine, writer, add_manual) -> None:
+    ask(client)  # nothing to read
+    add_manual()
+    made_up = draft(quote="made up text")
+    writer.drafts = [draft(), made_up, made_up, RuntimeError("timeout")]
+    assert [ask(client).status_code for _ in range(3)] == [201, 502, 502]
+    expected = spending.EXPECTED[ExpenseKind.ANSWER]
+    paid = [0, 0.001, 0.002]
+    assert costs(engine) == pytest.approx(
+        [*(cost + spending.RERANK_COST for cost in paid), expected]
+    )
+
+
+def test_the_spending_limit_stops_everyone(
+    client, engine, writer, add_manual, monkeypatch
+) -> None:
+    add_manual()
+    # Room for two at once, whatever they turn out to cost.
+    monkeypatch.setenv("DAILY_LIMIT_USD", "0.005")
+    writer.drafts = [RuntimeError("timeout")] * 6
+    with ThreadPoolExecutor(6) as pool:
+        codes = list(
+            pool.map(lambda n: ask(client, user=f"user_{n}").status_code, range(6))
+        )
+    assert sorted(codes) == [502, 502, 503, 503, 503, 503]
+    assert ask(client).json()["detail"] == {"error": "spending_limit"}
+    assert len(writer.sent) == 2
+
+    assert client.get("/spending", headers=auth()).status_code == 403
+    seen = client.get("/spending", headers=auth(role="admin")).json()
+    assert seen == {"spent": pytest.approx(0.004), "limit": 0.005}
+
+    with Session(engine) as session:
+        session.execute(
+            update(Expense).values(created_at=func.now() - timedelta(hours=25))
+        )
+        session.commit()
+    writer.drafts = [draft()]
+    assert ask(client).status_code == 201
+
+
+def test_failed_questions_are_forgiven_up_to_a_point(
+    client, writer, add_manual, monkeypatch
+) -> None:
+    monkeypatch.setattr(answers, "DAILY_QUESTIONS", 1)
+    monkeypatch.setattr(answers, "DAILY_ATTEMPTS", 3)
+    add_manual()
+    writer.drafts = [RuntimeError("down")] * 3
+    assert [ask(client).status_code for _ in range(4)] == [502, 502, 502, 429]
 
 
 def test_a_no_from_silence_is_not_shown(client, writer, add_manual) -> None:

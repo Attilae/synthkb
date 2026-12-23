@@ -114,6 +114,17 @@ def test_a_job_saves_a_draft_and_leaves_the_item_alone(
     assert client.get(f"/catalog/{manual.item_id}").json()["specs"] is None
 
 
+def test_specs_wait_for_the_spending_limit(
+    client, engine, storage, add_manual, monkeypatch
+) -> None:
+    manual = add_manual()
+    monkeypatch.setenv("DAILY_LIMIT_USD", "0.01")
+    assert not run_next_job(engine, storage, {}, lambda pages: pytest.fail("read"))
+    assert waiting(client) == [(manual.id, "extracting")]
+    monkeypatch.delenv("DAILY_LIMIT_USD")
+    assert run_next_job(engine, storage, {}, lambda pages: SPECS)
+
+
 def test_a_failing_model_does_not_unpublish_a_manual(
     client, engine, storage, add_manual
 ) -> None:

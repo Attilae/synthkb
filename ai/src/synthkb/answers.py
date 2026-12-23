@@ -23,17 +23,27 @@ from sqlalchemy.orm import Session
 from synthkb.auth import CurrentUser
 from synthkb.documents import DatabaseSession, ItemSummary, error
 from synthkb.embed import Embedders, embed_query, embedders_from_env
-from synthkb.models import Answer, AnswerStatus, Document, DocumentStatus, Item
+from synthkb.models import (
+    Answer,
+    AnswerStatus,
+    Document,
+    DocumentStatus,
+    ExpenseKind,
+    Item,
+)
 from synthkb.names import corrected, plain
 from synthkb.openrouter import Reply, chat_request, read_reply, settings
 from synthkb.rerank import Reranker, best_first, reranker_from_env
 from synthkb.search import SearchResult, search_chunks
 from synthkb.specs import Cited, ItemSpecs
+from synthkb.spending import RERANK_COST, LimitReached, reserve, settle
 
 DEFAULT_MODELS = "openai/gpt-6-luna,mistralai/mistral-5-flash"
 # Raise this with every change to SYSTEM, so saved answers can be compared.
 PROMPT_VERSION = 3
 DAILY_QUESTIONS = 30
+# Failed ones are forgiven, but they cost money too.
+DAILY_ATTEMPTS = 60
 PASSAGES = 15
 # How many search results the reranker picks those from. Search alone often leaves
 # the right page past the 30th place.
@@ -130,6 +140,9 @@ Writer = Callable[[Messages], Reply[DraftAnswer]]
 
 class Unsupported(Exception):
     """The model answered, but not in a way the sources prove."""
+
+    # Set once the model is not asked again.
+    cost: float | None = None
 
 
 # Finding sources
@@ -446,6 +459,7 @@ def write_answer(
         except Unsupported as exc:
             logger.info("answer attempt %s refused: %s", attempt, exc)
             if attempt == 2:
+                exc.cost = cost
                 raise
             messages += [
                 {"role": "assistant", "content": reply.output.model_dump_json()},
@@ -520,27 +534,35 @@ class Feedback(BaseModel):
     helpful: bool
 
 
-def reserve_question(session: Session, user_id: str, question: str) -> int:
-    """Count the question before it costs anything, one at a time per user."""
+def reserve_question(session: Session, user_id: str, question: str) -> tuple[int, int]:
+    """Count the question before it costs anything, one at a time per user.
+
+    Returns the ids of the answer and of its expense.
+    """
     session.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(user_id, 0)))
     )
-    asked = session.scalar(
-        select(func.count())
+    # A failure on our side does not use up a question.
+    counted = func.count().filter(Answer.status != AnswerStatus.FAILED)
+    asked, attempts = session.execute(
+        select(counted, func.count())
         .select_from(Answer)
         .where(
             Answer.user_id == user_id,
             Answer.created_at > func.now() - timedelta(days=1),
-            # A failure on our side does not use up a question.
-            Answer.status != AnswerStatus.FAILED,
         )
-    )
-    if asked >= DAILY_QUESTIONS:
+    ).one()
+    if asked >= DAILY_QUESTIONS or attempts >= DAILY_ATTEMPTS:
         raise error(429, "daily_limit", limit=DAILY_QUESTIONS)
+    try:
+        expense = reserve(session, ExpenseKind.ANSWER)
+    except LimitReached:
+        logger.warning("the daily spending limit is reached")
+        raise error(503, "spending_limit") from None
     answer = Answer(user_id=user_id, question=question)
     session.add(answer)
     session.commit()
-    return answer.id
+    return answer.id, expense.id
 
 
 @router.post("/answers", status_code=201)
@@ -554,9 +576,11 @@ def ask(
 ) -> AnswerCreated:
     if body.item_id is not None and session.get(Item, body.item_id) is None:
         raise error(404, "item_not_found")
-    answer_id = reserve_question(session, user.id, body.question)
+    answer_id, expense_id = reserve_question(session, user.id, body.question)
     start = time.monotonic()
     written = None
+    # Nothing is spent until the model is asked. None: asked, at an unknown cost.
+    cost: float | None = 0.0
     sources: list[Source] = []
     items: list[int] = []
     try:
@@ -571,19 +595,25 @@ def ask(
         )
         session.rollback()  # no open transaction while the model writes
         if sources:
+            cost = None
             written = write_answer(body.question, sources, write, about.guess)
+            cost = written.cost
         failed = False
     except Exception as exc:
         logger.warning("answer %s failed: %r", answer_id, exc)
         session.rollback()
         failed = True
+        if isinstance(exc, Unsupported):
+            cost = exc.cost
 
     answer = session.get_one(Answer, answer_id)
     answer.item_ids = items
     answer.latency_ms = round((time.monotonic() - start) * 1000)
     answer.prompt_version = PROMPT_VERSION
+    answer.cost = cost
+    settle(session, expense_id, None if cost is None else cost + RERANK_COST)
     if written is not None:
-        answer.model, answer.cost = written.model, written.cost
+        answer.model = written.model
     if failed:
         answer.status = AnswerStatus.FAILED
     elif written is None or written.checked is None:

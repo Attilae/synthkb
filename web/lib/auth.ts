@@ -4,6 +4,8 @@ import { after } from "next/server";
 import { Pool } from "pg";
 import { localDatabaseUrl } from "./database";
 import { sendEmail } from "./email";
+import { invites } from "./invite-plugin";
+import { siteUrl } from "./site-url";
 
 const HOUR = 60 * 60;
 
@@ -38,8 +40,8 @@ export const auth = betterAuth({
         subject: "You already have a Synth KB account",
         text:
           "Someone tried to create a Synth KB account with this address, but it already" +
-          ` has one. If that was you, sign in here:\n\n${pageUrl("/sign-in")}\n\n` +
-          `Forgot your password? Choose a new one:\n\n${pageUrl("/forgot-password")}\n\n` +
+          ` has one. If that was you, sign in here:\n\n${siteUrl("/sign-in")}\n\n` +
+          `Forgot your password? Choose a new one:\n\n${siteUrl("/forgot-password")}\n\n` +
           "If it was not you, ignore this email.\n",
       }),
   },
@@ -50,10 +52,11 @@ export const auth = betterAuth({
     expiresIn: 24 * HOUR,
     // Confirming does not sign in: someone else may have chosen the password.
     autoSignInAfterVerification: false,
-    sendVerificationEmail: ({ user, url }) => {
+    sendVerificationEmail: async ({ user, url }) => {
+      if (user.emailVerified) return; // by an invitation
       const link = new URL(url);
       link.searchParams.set("callbackURL", "/sign-in?confirmed=1");
-      return sendEmail({
+      await sendEmail({
         to: user.email,
         subject: "Confirm your email for Synth KB",
         text:
@@ -81,9 +84,5 @@ export const auth = betterAuth({
       },
     },
   },
-  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] })],
+  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] }), invites()],
 });
-
-function pageUrl(path: string): string {
-  return new URL(path, process.env.BETTER_AUTH_URL || "http://localhost:3000").href;
-}

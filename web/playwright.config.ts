@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { aiEnv, aiPort, aiUrl, webEnv, webUrl } from "./e2e/env";
+import { aiEnv, aiPort, aiUrl, openWebUrl, webEnv, webUrl } from "./e2e/env";
 
 const services = "uv run --locked python tests/e2e_services.py";
 
@@ -33,6 +33,12 @@ export default defineConfig({
       url: webUrl,
       env: webEnv,
       timeout: 180_000,
+    },
+    {
+      name: "open web",
+      command: `pnpm start --port ${new URL(openWebUrl).port}`,
+      url: openWebUrl,
+      env: { ...webEnv, BETTER_AUTH_URL: openWebUrl, OPEN_SIGN_UP: "true" },
     },
   ],
 });

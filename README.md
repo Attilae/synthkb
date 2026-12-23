@@ -25,7 +25,9 @@ cd web && pnpm dev
 
 Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Signed-in users can ask questions, up to 30 a day: answers are written through OpenRouter from published manuals and checked specs only, and every statement shows its quote and page. They can also request missing manuals and vote at `/requests`; admins review those at `/review/requests`. Embeddings come from Voyage, with OpenAI as an optional fallback; Voyage also reranks the passages that answers are written from. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
 
-The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. New accounts get the `user` role and must confirm their email address before signing in.
+The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. Creating an account takes an invitation, which admins send at `/review/people`. With `OPEN_SIGN_UP=true` in `web/.env` anyone can sign up, after confirming their email address. New accounts get the `user` role.
+
+Answers and spec extraction stop when they have cost `DAILY_LIMIT_USD` in 24 hours, for all users together; the review pages show the total. Admins can withdraw a published manual from `/review`.
 
 Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): links to confirm an address or choose a new password from the web app, and news about requested manuals from the worker. Locally nothing leaves the computer; read it at http://localhost:8025.
 

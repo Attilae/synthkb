@@ -1,3 +1,4 @@
+import { openWebUrl } from "./env";
 import {
   emailTo,
   expect,
@@ -46,10 +47,49 @@ test("only admins can review", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Review uploads" })).toBeVisible();
 });
 
+test("an admin invites someone, and nobody else can sign up", async ({ page, browser }) => {
+  await makeAdmin(await signUp(page));
+  await page.goto("/review/people");
+  const invite = async (address: string) => {
+    await field(page, "Email address").fill(address);
+    await page.getByRole("button", { name: "Send invitation" }).click();
+  };
+  const email = `${crypto.randomUUID()}@example.com`;
+  await invite(email);
+  await expect(page.getByText(`Invitation sent to ${email}.`)).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: email });
+  await expect(row).toContainText("works until");
+
+  const guest = await (await browser.newContext()).newPage();
+  await guest.goto("/sign-up");
+  await expect(guest.getByRole("heading", { name: "Synth KB is invite-only" })).toBeVisible();
+  const link = linkIn(await emailTo(email, "Your invitation"));
+  await guest.goto(link);
+  await expect(field(guest, "Email")).toHaveValue(email);
+  await field(guest, "Name").fill("Kim");
+  await field(guest, "Password").fill(password);
+  await guest.getByRole("button", { name: "Create account" }).click();
+  await expect(guest.getByText("Kim")).toBeVisible();
+  await guest.goto(link);
+  await expect(guest.getByRole("heading", { name: "does not work" })).toBeVisible();
+  await guest.context().close();
+
+  await page.reload();
+  await expect(row).toHaveCount(0);
+  await invite(email);
+  await expect(page.getByText(`${email} already has an account.`)).toBeVisible();
+  const other = `${crypto.randomUUID()}@example.com`;
+  await invite(other);
+  await page.getByRole("button", { name: `Cancel the invitation for ${other}` }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: other })).toHaveCount(0);
+  await page.goto(linkIn(await emailTo(other, "Your invitation")));
+  await expect(page.getByRole("heading", { name: "does not work" })).toBeVisible();
+});
+
 test("an address must be confirmed before signing in", async ({ page }) => {
   const email = `${crypto.randomUUID()}@example.com`;
   const create = async () => {
-    await page.goto("/sign-up");
+    await page.goto(`${openWebUrl}/sign-up`);
     await field(page, "Name").fill("Robin");
     await field(page, "Email").fill(email);
     await field(page, "Password").fill(password);
@@ -57,8 +97,8 @@ test("an address must be confirmed before signing in", async ({ page }) => {
     await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   };
   await create();
-  await emailTo(email, "Confirm your email");
-  await page.goto("/sign-in");
+  const link = linkIn(await emailTo(email, "Confirm your email"));
+  await page.goto(`${openWebUrl}/sign-in`);
   await signIn(page, email);
   await expect(page.getByText("Confirm your email address first.")).toBeVisible();
 
@@ -66,8 +106,13 @@ test("an address must be confirmed before signing in", async ({ page }) => {
   await create();
   expect(await emailTo(email, "You already have")).toContain("/forgot-password");
 
-  await page.goto("/api/auth/verify-email?token=wrong&callbackURL=/sign-in?confirmed=1");
+  const wrong = "/api/auth/verify-email?token=wrong&callbackURL=/sign-in?confirmed=1";
+  await page.goto(openWebUrl + wrong);
   await expect(page.getByText("That link has expired.")).toBeVisible();
+  await page.goto(link);
+  await expect(page.getByText("Your email address is confirmed.")).toBeVisible();
+  await signIn(page, email);
+  await expect(page.getByText("Robin")).toBeVisible();
 });
 
 test("a forgotten password is replaced, and other sessions end", async ({ page, browser }) => {
