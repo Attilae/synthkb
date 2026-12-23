@@ -249,7 +249,7 @@ function ReasonForm(props: {
           className={inputClass}
         />
       </label>
-      <p id={hint} className="-mt-2 text-[15px] text-muted">
+      <p id={hint} className="-mt-2 text-label text-muted">
         {props.hint}
       </p>
       <Problem>{pending ? undefined : state.error}</Problem>

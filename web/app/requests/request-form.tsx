@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { buttonClass, errorClass, fieldClass, inputClass } from "@/components/styles";
+import { buttonClass, errorClass, fieldClass, strongInputClass } from "@/components/styles";
 import { requestManual } from "./actions";
 
 export function RequestForm() {
@@ -21,7 +21,7 @@ export function RequestForm() {
             // A new key, so the field takes its text back after an error.
             key={state.maker}
             defaultValue={state.maker}
-            className={inputClass}
+            className={strongInputClass}
           />
         </label>
         <label className={fieldClass}>
@@ -34,7 +34,7 @@ export function RequestForm() {
             placeholder="Minilogue"
             key={state.name}
             defaultValue={state.name}
-            className={inputClass}
+            className={strongInputClass}
           />
         </label>
         <button type="submit" disabled={pending} className={buttonClass}>

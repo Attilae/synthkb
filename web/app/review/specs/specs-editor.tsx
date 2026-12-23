@@ -115,7 +115,7 @@ export function SpecsEditor({
 
         <table className="w-full text-left">
           <thead>
-            <tr className="border-b-2 text-[15px] *:pb-2 *:font-semibold">
+            <tr className="border-b-2 text-label *:pb-2 *:font-semibold">
               <th scope="col">Spec</th>
               <th scope="col">Value</th>
               <th scope="col">Page</th>
@@ -124,7 +124,7 @@ export function SpecsEditor({
           <tbody>
             {specFields.map(({ key, label, unit }) => (
               <tr key={key} className="border-b border-line *:py-2 *:pr-2">
-                <th scope="row" className="text-[15px] font-normal">
+                <th scope="row" className="text-label font-normal">
                   {label}
                   {unit && <span className="text-muted"> ({unit})</span>}
                 </th>

@@ -62,7 +62,7 @@ async function Requests({ searchParams }: Pick<PageProps<"/review/requests">, "s
                 <Link
                   href={`/review/requests?id=${request.id}`}
                   aria-current={request === current ? "true" : undefined}
-                  className="flex flex-col gap-0.5 px-6 py-4 text-[15px] hover:bg-desk aria-[current=true]:bg-panel"
+                  className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel"
                 >
                   <span className="text-[17px] font-bold wrap-anywhere">
                     {requestTitle(request)}

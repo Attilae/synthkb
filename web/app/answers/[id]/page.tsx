@@ -72,7 +72,7 @@ function Answered({ answer }: { answer: Answer }) {
         points={points}
         helpful={answer.helpful}
       />
-      <section className="mt-auto bg-[#f3f3f2]">
+      <section className="mt-auto bg-surface">
         <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
           <p>
             More about{" "}
@@ -85,7 +85,7 @@ function Answered({ answer }: { answer: Answer }) {
               </span>
             ))}
           </p>
-          <p className="mt-2 text-[15px] text-muted">
+          <p className="mt-2 text-label text-muted">
             Written by an AI model from the quoted passages. Check the page before you wire
             anything up. Pages are counted from the start of the PDF.
           </p>
@@ -127,7 +127,7 @@ function Unanswered({ answer }: { answer: Answer }) {
         <p className="mt-6 max-w-[60ch] text-lg">{text}</p>
         <p className="mt-4 max-w-[60ch] text-lg">{note}</p>
       </div>
-      <aside aria-labelledby="missing" className="rounded-md bg-[#f3f3f2] p-7">
+      <aside aria-labelledby="missing" className="rounded-md bg-surface p-7">
         <h2 id="missing" className="heading text-2xl">
           Is something missing?
         </h2>

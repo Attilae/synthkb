@@ -19,6 +19,12 @@
   --color-line: #d9dadc;
   --color-muted: #5a5d63;
   --color-desk: #e3e4e6;
+  --color-surface: #f3f3f2;
+  /* Borders of controls, on white and on black. */
+  --color-control: #7c8087;
+  --color-control-dark: #8b8f96;
+  /* Between text-sm and text-base. Keeps the line height around it. */
+  --text-label: 0.9375rem;
   --font-sans: var(--font-archivo), Arial, sans-serif;
 }
 
@@ -31,11 +37,15 @@
 }
 
 @layer base {
+  /* Blue does not show on black: set --focus-ring there. */
   :focus-visible {
-    outline: 3px solid var(--color-action);
+    outline: 3px solid var(--focus-ring, var(--color-action));
     outline-offset: 3px;
   }
   button:not(:disabled) {
     cursor: pointer;
+  }
+  ::placeholder {
+    color: var(--color-muted);
   }
 }

@@ -72,7 +72,7 @@ async function Review({ searchParams }: Pick<PageProps<"/review">, "searchParams
                 <Link
                   href={link({ status, after, id: submission.id })}
                   aria-current={submission === current ? "true" : undefined}
-                  className="flex flex-col gap-0.5 px-6 py-4 text-[15px] hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
+                  className="flex flex-col gap-0.5 px-6 py-4 text-label hover:bg-desk aria-[current=true]:bg-panel lg:px-5"
                 >
                   <span className="text-[17px] font-bold wrap-anywhere">
                     {uploadTitle(submission.document)}

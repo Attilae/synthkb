@@ -105,7 +105,7 @@ async function Board({ searchParams }: Pick<PageProps<"/requests">, "searchParam
         )}
       </section>
       {mine.length > 0 && (
-        <section aria-labelledby="closed" className="mt-auto bg-[#f3f3f2]">
+        <section aria-labelledby="closed" className="mt-auto bg-surface">
           <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
             <h2 id="closed" className="heading text-2xl">
               Recently answered
