@@ -36,7 +36,7 @@ const tones = {
 };
 
 async function Uploads() {
-  const user = await requireUser();
+  const user = await requireUser("/upload");
   const [items, uploads] = await Promise.all([
     aiGet<Item[]>(user, "/items"),
     aiGet<Upload[]>(user, "/uploads"),

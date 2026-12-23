@@ -128,6 +128,13 @@ Findings 3, 6.
 
 Finding 1.
 
+**Built on `feat/visitor-questions`, December 24, 2026.** What differs from the steps below:
+
+- The hashed address is a column on `answers`, not a table of its own. The worker erases it after a day.
+- The page to return to is kept in the browser with the question, so the confirmation email holds neither. A link opened in another browser leads to the home page.
+- The page about privacy is `/privacy`. Its wording still has to be checked by the owner.
+- Before release: create the Turnstile widget, set its two keys, and check the limits of its free plan.
+
 **What a visitor sees:** the box works at once. After each answer a line says how many free questions are left today. The fourth attempt keeps the question and asks for an account, or to come back later. Once signed in, the person is back on the same page with the question filled in, and presses Ask.
 
 **Rules**

@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
-import { AskForm } from "@/components/ask-form";
+import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
 import { buttonClass, linkClass, outlineButtonClass } from "@/components/styles";
-import { tryAiFetch } from "@/lib/ai-service";
 import type { Answer } from "@/lib/answers";
+import { fetchAnswer } from "@/lib/asker";
 import { sourcePage } from "@/lib/catalog";
-import { requireUser } from "@/lib/session";
+import { signInPath } from "@/lib/next-path";
+import { getCurrentUser } from "@/lib/session";
 import { itemTitle } from "@/lib/uploads";
 import { Evidence } from "./evidence";
 
@@ -35,17 +36,27 @@ export default function Page({ params }: PageProps<"/answers/[id]">) {
 }
 
 async function AnswerView({ params }: Pick<PageProps<"/answers/[id]">, "params">) {
-  const [{ id }, user] = await Promise.all([params, requireUser()]);
+  const { id } = await params;
   if (!/^\d{1,15}$/.test(id)) notFound();
-  const response = await tryAiFetch(user, `/answers/${id}`);
-  if (response?.status === 404) notFound();
+  const path = `/answers/${id}` as const;
+  const response = await fetchAnswer(path);
+  if (response?.status === 404) {
+    // It may belong to their account.
+    if (!(await getCurrentUser())) redirect(signInPath(path));
+    notFound();
+  }
   const answer: Answer | null = response?.ok ? await response.json() : null;
 
   return (
     <>
       <div className="bg-panel">
         <div className={askArea}>
-          <AskForm key={id} label="Your question" signedIn question={answer?.question} />
+          <AskBox
+            label="Your question"
+            path={path}
+            question={answer?.question}
+            questionsLeft={answer?.questions_left}
+          />
         </div>
       </div>
       {!answer ? (

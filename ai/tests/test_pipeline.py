@@ -126,6 +126,7 @@ def test_the_worker_finishes_its_job_before_it_stops(monkeypatch) -> None:
         monkeypatch.setattr(cli, name, lambda: None)
     monkeypatch.setattr(cli, "specs_reader", lambda *_: None)
     monkeypatch.setattr(cli, "fill_embeddings", lambda *_: iter(()))
+    monkeypatch.setattr(cli, "forget_addresses", lambda *_: None)
     monkeypatch.setattr(cli, "run_next_job", job)
     before = signal.getsignal(signal.SIGTERM)
     try:

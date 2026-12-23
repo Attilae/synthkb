@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
-import { INVITE_HEADER } from "@/lib/invite-header";
+import { nextPath } from "@/lib/next-path";
+import { remember, takePath } from "@/lib/return-to";
+import { HUMAN_HEADER, INVITE_HEADER } from "@/lib/sign-up-headers";
 import { buttonClass, fieldClass, inputClass, linkClass } from "./styles";
+import { useHuman } from "./use-human";
 
 type Mode = "sign-in" | "sign-up" | "forgot" | "reset";
 
@@ -36,6 +39,7 @@ export function AuthForm({
   mode,
   token,
   invite,
+  siteKey,
   children,
 }: {
   mode: Mode;
@@ -43,12 +47,22 @@ export function AuthForm({
   token?: string;
   /** From an invitation, which also proves the address. */
   invite?: { token: string; email: string };
+  /** To check that a person signs up. */
+  siteKey?: string;
   children?: ReactNode;
 }) {
   const router = useRouter();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [sentTo, setSentTo] = useState<string>();
+  const { box, prepare, check } = useHuman(siteKey, "sign-up");
+
+  // Kept in the browser, because confirming an address opens a new tab.
+  useEffect(() => {
+    const next = nextPath(new URLSearchParams(window.location.search).get("next"));
+    if (next) remember(next);
+  }, []);
+
   const newPassword = mode === "sign-up" || mode === "reset";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -56,12 +70,18 @@ export function AuthForm({
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email"));
     const password = String(form.get("password"));
+    let humanToken: string | undefined;
     const send = {
       "sign-in": () => authClient.signIn.email({ email, password }),
       "sign-up": () =>
         authClient.signUp.email(
           { name: String(form.get("name")), email, password },
-          { headers: invite && { [INVITE_HEADER]: invite.token } },
+          {
+            headers: {
+              ...(invite && { [INVITE_HEADER]: invite.token }),
+              ...(humanToken && { [HUMAN_HEADER]: humanToken }),
+            },
+          },
         ),
       forgot: () => authClient.requestPasswordReset({ email, redirectTo: "/reset-password" }),
       reset: () => authClient.resetPassword({ newPassword: password, token }),
@@ -69,6 +89,13 @@ export function AuthForm({
     setPending(true);
     setError(undefined);
     try {
+      if (siteKey) {
+        humanToken = await check();
+        if (!humanToken) {
+          setError("We could not check that you are not a bot. Try again.");
+          return;
+        }
+      }
       let result = await send();
       if (invite && !result.error) result = await authClient.signIn.email({ email, password });
       if (result.error) {
@@ -76,7 +103,7 @@ export function AuthForm({
       } else if ((mode === "sign-up" && !invite) || mode === "forgot") {
         setSentTo(email);
       } else {
-        router.push(mode === "reset" ? "/sign-in?reset=1" : "/");
+        router.push(mode === "reset" ? "/sign-in?reset=1" : takePath());
         router.refresh();
       }
     } catch {
@@ -117,7 +144,7 @@ export function AuthForm({
     <AuthPage title={titles[mode]}>
       {children}
       {/* POST, so a submit before the script loads never puts the password in the URL. */}
-      <form method="post" onSubmit={submit} className="flex flex-col gap-5">
+      <form method="post" onSubmit={submit} onFocus={prepare} className="flex flex-col gap-5">
         {mode === "sign-up" && (
           <label className={fieldClass}>
             Name
@@ -153,6 +180,8 @@ export function AuthForm({
             {newPassword && <span className="font-normal text-muted">At least 8 characters</span>}
           </label>
         )}
+        {/* Only the few people Cloudflare is unsure about see something here. */}
+        {siteKey && <div ref={box} className="empty:hidden" />}
         <p role="alert" className="font-semibold text-danger empty:hidden">
           {error}
         </p>
@@ -160,6 +189,11 @@ export function AuthForm({
           {buttons[mode]}
         </button>
       </form>
+      {mode === "sign-up" && (
+        <Link href="/privacy" className={linkClass}>
+          What we save about you
+        </Link>
+      )}
       {mode === "sign-in" && (
         <Link href="/forgot-password" className={linkClass}>
           Forgot your password?

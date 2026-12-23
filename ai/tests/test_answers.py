@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -188,6 +189,19 @@ def ask(client, question="How do I cycle Maths?", user="user_1", **body):
     return client.post(
         "/answers", json={"question": question, **body}, headers=auth(sub=user)
     )
+
+
+def visitor(number=1, address=1) -> dict[str, str]:
+    """The token of someone without an account."""
+    sub = f"visitor:{number:08}-0000-4000-8000-000000000000"
+    return auth(role="visitor", sub=sub, address=f"{address:064}")
+
+
+def ask_as(client, headers) -> tuple[int, str | None]:
+    response = client.post(
+        "/answers", json={"question": "How do I cycle Maths?"}, headers=headers
+    )
+    return response.status_code, response.json().get("detail", {}).get("error")
 
 
 def view(client, answer_id: int, user="user_1"):
@@ -483,3 +497,141 @@ def test_reranking_finds_what_search_puts_last(
     assert len(sources) == answers.PASSAGES
     assert (sources[0].page == 99) is works
     assert ("could not rerank" in caplog.text) is not works
+
+
+# Visitors without an account
+
+
+ASKED = (201, None)
+
+
+def test_visitors_ask_three_questions_a_day(client, engine, writer, add_manual) -> None:
+    add_manual()
+    writer.drafts = [RuntimeError("down"), *[NOT_FOUND] * 5]
+    assert ask_as(client, visitor()) == (502, "answer_failed")  # does not count
+    left = []
+    for _ in range(3):
+        body = {"question": "How do I cycle Maths?"}
+        answer = client.post("/answers", json=body, headers=visitor()).json()
+        page = client.get(f"/answers/{answer['id']}", headers=visitor())
+        left.append(page.json()["questions_left"])
+    assert left == [2, 1, 0]
+    assert ask_as(client, visitor()) == (429, "visitor_limit")
+    assert ask_as(client, auth()) == ASKED
+    with Session(engine) as session:
+        yesterday = Answer.created_at - timedelta(days=1)
+        session.execute(update(Answer).values(created_at=yesterday))
+        session.commit()
+    assert ask_as(client, visitor()) == ASKED
+
+
+def test_parallel_questions_of_a_visitor_cannot_pass_the_limit(
+    client, writer, add_manual
+) -> None:
+    add_manual()
+    writer.drafts = [NOT_FOUND] * 6
+    with ThreadPoolExecutor(6) as pool:
+        codes = list(pool.map(lambda _: ask_as(client, visitor())[0], range(6)))
+    assert sorted(codes) == [201, 201, 201, 429, 429, 429]
+
+
+def test_clearing_cookies_does_not_pass_the_limit_of_an_address(
+    client, engine, writer, add_manual, monkeypatch
+) -> None:
+    monkeypatch.setattr(answers, "ADDRESS_ATTEMPTS", 2)
+    add_manual()
+    writer.drafts = [NOT_FOUND] * 6
+    with ThreadPoolExecutor(4) as pool:
+        codes = list(pool.map(lambda n: ask_as(client, visitor(n))[0], range(4)))
+    assert sorted(codes) == [201, 201, 429, 429]
+    assert ask_as(client, visitor(5)) == (429, "visitor_busy")
+    assert ask_as(client, visitor(5, address=2)) == ASKED
+
+    def addresses() -> int:
+        with Session(engine) as session:
+            return session.scalar(select(func.count(Answer.visitor_address)))
+
+    answers.forget_addresses(engine)
+    assert addresses() == 3
+    with Session(engine) as session:
+        yesterday = Answer.created_at - timedelta(days=1)
+        session.execute(update(Answer).values(created_at=yesterday))
+        session.commit()
+    answers.forget_addresses(engine)
+    assert addresses() == 0
+
+
+def test_visitors_cannot_use_up_the_answers_of_accounts(
+    client, writer, add_manual, monkeypatch
+) -> None:
+    add_manual()
+    monkeypatch.setenv("DAILY_LIMIT_USD", "0.0075")
+    monkeypatch.setenv("VISITOR_LIMIT_USD", "0.0025")
+    writer.drafts = [RuntimeError("timeout")] * 4  # each costs the expected 0.002
+    with ThreadPoolExecutor(4) as pool:
+        codes = list(pool.map(lambda n: ask_as(client, visitor(n, n))[0], range(4)))
+    assert sorted(codes) == [502, 503, 503, 503]
+    assert ask_as(client, visitor(9, 9)) == (503, "visitor_busy")
+    assert ask_as(client, auth()) == (502, "answer_failed")
+    assert ask_as(client, auth()) == (502, "answer_failed")
+    assert ask_as(client, auth()) == (503, "spending_limit")
+    # An account would not help now.
+    assert ask_as(client, visitor(9, 9)) == (503, "spending_limit")
+
+
+def test_a_visitor_reads_and_rates_only_their_own_answers(
+    client, writer, add_manual
+) -> None:
+    add_manual()
+    writer.drafts = [draft(), draft()]
+    body = {"question": "How do I cycle Maths?"}
+    path = (
+        f"/answers/{client.post('/answers', json=body, headers=visitor()).json()['id']}"
+    )
+    assert client.get(path, headers=visitor()).json()["title"] == "Press Cycle"
+    rating = {"json": {"helpful": True}}
+    assert client.put(f"{path}/feedback", headers=visitor(), **rating).is_success
+    for other in (visitor(2), auth()):
+        assert client.get(path, headers=other).status_code == 404
+    account = ask(client).json()["id"]
+    assert client.get(f"/answers/{account}", headers=visitor()).status_code == 404
+    assert view(client, account).json()["questions_left"] is None
+
+
+def test_a_visitor_token_opens_nothing_else(client) -> None:
+    """Every route that needs a token, so a new one cannot be forgotten."""
+    allowed = {
+        ("POST", "/answers"),
+        ("GET", "/answers/{answer_id}"),
+        ("PUT", "/answers/{answer_id}/feedback"),
+    }
+    # These need no token, and refuse one they do not know.
+    public = {("GET", "/health"), ("GET", "/catalog"), ("GET", "/catalog/{item_id}")}
+    tried = 0
+    for path, methods in client.get("/openapi.json").json()["paths"].items():
+        for method in map(str.upper, methods):
+            if (method, path) in allowed | public:
+                continue
+            url = re.sub(r"{.*?}", "1", path)
+            response = client.request(method, url, headers=visitor(), json={})
+            assert response.status_code == 401, (method, path)
+            tried += 1
+    assert tried > 15
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"address": None},
+        {"address": "192.0.2.1"},
+        {"sub": "user_1"},
+        {"sub": "visitor:1"},
+    ],
+)
+def test_incomplete_visitor_tokens_are_refused(client, claims) -> None:
+    token = {
+        "sub": "visitor:00000001-0000-4000-8000-000000000000",
+        "address": "0" * 64,
+        **claims,
+    }
+    assert ask_as(client, auth(role="visitor", **token)) == (401, "invalid_token")

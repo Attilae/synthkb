@@ -2,13 +2,12 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
-import { AskForm } from "@/components/ask-form";
+import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
 import { Faceplate } from "@/components/faceplate";
 import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { type CatalogItem, closeItems, filterItems } from "@/lib/catalog";
-import { getCurrentUser } from "@/lib/session";
 import { itemKinds, itemTitle } from "@/lib/uploads";
 
 export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals" };
@@ -23,7 +22,11 @@ export default function Home({ searchParams }: PageProps<"/">) {
             Answers come only from the makers&apos; manuals, with the page they are on.
           </p>
           <Suspense fallback={<AskPlaceholder label="Your question" />}>
-            <Ask />
+            <AskBox
+              label="Your question"
+              path="/"
+              placeholder="How do I use Maths as an LFO?"
+            />
           </Suspense>
         </div>
       </div>
@@ -46,17 +49,6 @@ export default function Home({ searchParams }: PageProps<"/">) {
         </div>
       </section>
     </main>
-  );
-}
-
-async function Ask() {
-  const user = await getCurrentUser();
-  return (
-    <AskForm
-      label="Your question"
-      signedIn={user !== null}
-      placeholder="How do I use Maths as an LFO?"
-    />
   );
 }
 

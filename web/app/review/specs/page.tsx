@@ -28,7 +28,7 @@ const states = {
 };
 
 async function Specs({ searchParams }: Pick<PageProps<"/review/specs">, "searchParams">) {
-  const user = await requireAdmin();
+  const user = await requireAdmin("/review/specs");
   const { document } = await searchParams;
   const list = await aiGet<SpecsReview[]>(user, "/specs");
   const chosen = typeof document === "string" && /^\d{1,15}$/.test(document) ? document : undefined;

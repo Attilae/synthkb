@@ -16,7 +16,7 @@ export type RequestState = {
 };
 
 export async function requestManual(_: RequestState, form: FormData): Promise<RequestState> {
-  const user = await requireUser();
+  const user = await requireUser("/requests");
   const maker = String(form.get("maker") ?? "").trim();
   const name = String(form.get("name") ?? "").trim();
   const title = requestTitle({ maker, name });
@@ -55,7 +55,7 @@ export async function requestManual(_: RequestState, form: FormData): Promise<Re
 
 /** Returns an error message, or nothing when the vote was saved. */
 export async function vote(_: string, form: FormData): Promise<string> {
-  const user = await requireUser();
+  const user = await requireUser("/requests");
   const id = Number(form.get("id"));
   if (!Number.isSafeInteger(id) || id < 1) return "That didn't work.";
   const method = form.get("voted") === "true" ? "DELETE" : "PUT";

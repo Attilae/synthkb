@@ -14,7 +14,7 @@ import {
 test("a visitor is sent to sign in", async ({ page }) => {
   for (const path of ["/upload", "/review", "/review/specs"]) {
     await page.goto(path);
-    await expect(page).toHaveURL("/sign-in");
+    await expect(page).toHaveURL(`/sign-in?next=${encodeURIComponent(path)}`);
   }
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
@@ -115,6 +115,41 @@ test("an address must be confirmed before signing in", async ({ page }) => {
   await expect(page.getByText("Robin")).toBeVisible();
 });
 
+test("signing in leads back, but never to another site", async ({ page }) => {
+  const email = await signUp(page);
+  const signOut = async () => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  };
+  await signOut();
+  await page.goto("/upload");
+  await signIn(page, email);
+  await expect(page).toHaveURL("/upload");
+
+  await signOut();
+  await page.goto("/sign-in?next=//example.com");
+  await signIn(page, email);
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page).toHaveURL("/");
+});
+
+test("a bot cannot create an account", async ({ page }) => {
+  await page.addInitScript("window.turnstileFails = true");
+  await page.goto(`${openWebUrl}/sign-up`);
+  await field(page, "Name").fill("Robin");
+  await field(page, "Email").fill(`${crypto.randomUUID()}@example.com`);
+  await field(page, "Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByText("We could not check that you are not a bot.")).toBeVisible();
+
+  const response = await page.request.post(`${openWebUrl}/api/auth/sign-up/email`, {
+    headers: { Origin: openWebUrl },
+    data: { name: "Robin", email: `${crypto.randomUUID()}@example.com`, password },
+  });
+  expect(response.status()).toBe(403);
+  expect((await response.json()).code).toBe("NOT_HUMAN");
+});
+
 test("a forgotten password is replaced, and other sessions end", async ({ page, browser }) => {
   const email = await signUp(page);
   const other = await (await browser.newContext()).newPage();
@@ -134,7 +169,7 @@ test("a forgotten password is replaced, and other sessions end", async ({ page, 
   await expect(other.getByRole("button", { name: "Sign out" })).toBeVisible();
 
   await page.goto("/upload");
-  await expect(page).toHaveURL("/sign-in");
+  await expect(page).toHaveURL("/sign-in?next=%2Fupload");
   await signIn(page, email);
   await expect(page.getByText("Invalid email or password")).toBeVisible();
   await page.goto(link);
