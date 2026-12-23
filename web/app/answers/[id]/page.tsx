@@ -12,6 +12,7 @@ import { signInPath } from "@/lib/next-path";
 import { getCurrentUser } from "@/lib/session";
 import { itemTitle } from "@/lib/uploads";
 import { Evidence } from "./evidence";
+import { Pending } from "./pending";
 
 export const metadata: Metadata = { title: "Answer | Synth KB" };
 
@@ -133,12 +134,11 @@ const unanswered = {
     text: "Something went wrong while we were answering it.",
     note: "Ask again. This one doesn't count towards your daily limit.",
   },
-  pending: {
-    title: "Still reading the manuals",
-    text: "This takes a few seconds. Reload the page to see the answer.",
-    note: "If nothing appears after a minute, ask again.",
-  },
+  pending: { title: "Still reading the manuals", text: "", note: "" },
 };
+
+/** How long ago it was asked, in milliseconds. */
+const ageOf = (answer: Answer) => Date.now() - new Date(answer.created_at).getTime();
 
 function Unanswered({ answer }: { answer: Answer }) {
   const { title, text, note } = unanswered[answer.status as keyof typeof unanswered];
@@ -146,8 +146,14 @@ function Unanswered({ answer }: { answer: Answer }) {
     <div className="mx-auto grid w-full max-w-[1400px] items-start gap-x-16 gap-y-10 px-6 py-10 lg:grid-cols-2">
       <div>
         <h1 className="heading text-4xl sm:text-5xl">{title}</h1>
-        <p className="mt-6 max-w-[60ch] text-lg">{text}</p>
-        <p className="mt-4 max-w-[60ch] text-lg">{note}</p>
+        {answer.status === "pending" ? (
+          <Pending age={ageOf(answer)} />
+        ) : (
+          <>
+            <p className="mt-6 max-w-[60ch] text-lg">{text}</p>
+            <p className="mt-4 max-w-[60ch] text-lg">{note}</p>
+          </>
+        )}
       </div>
       <aside aria-labelledby="missing" className="rounded-md bg-surface p-7">
         <h2 id="missing" className="heading text-2xl">

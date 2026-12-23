@@ -71,7 +71,7 @@ export async function signIn(page: Page, email: string, secret = password) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-async function query(sql: string, values: unknown[]) {
+export async function query(sql: string, values: unknown[]) {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {

@@ -188,6 +188,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/turnstile.ts` checks visitors' questions and open sign-ups with Cloudflare Turnstile, and refuses when in doubt. Without both keys the question box asks visitors to sign in, and sign-up has no such check. `web/e2e/turnstile.mjs` stands in for Cloudflare.
 - `lib/asker.ts` knows who is asking: the account, or the signed `visitor` cookie. Answers stay with the visitor after signing in, because moving them would reset the count, so read them through `fetchAnswer`. Use `AskBox`, not `AskForm`, on pages.
 - `lib/next-path.ts` lists the pages people may return to after signing in; add new ones there. `lib/return-to.ts` keeps the page and the question in the browser. Never put a question in a link or an email.
+- The quote in `app/answers/[id]/evidence.tsx` is one element that CSS moves to the side on wide screens. Don't add a second copy for phones: screen readers would read both.
 - `/privacy` says what is saved. Change it together with what is saved.
 - `web/e2e` runs invite-only, with a second server on port 3101 for open sign-up.
 - People must confirm their address before they can sign in, and signing in sends a new link. Sign-up and password reset give the same answer whether or not an account exists; keep it that way. Never put a name from the sign-up form in an email.

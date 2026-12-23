@@ -181,6 +181,8 @@ The e2e tests need a local stand-in for Cloudflare. `answers.spec.ts` now expect
 
 Findings 2, 10, 13.
 
+**Built on `feat/check-answers`, December 24, 2026.** Tapping a page number keeps it in place while the quote opens below it. A pending answer is looked for every 3 seconds until the question is a minute old.
+
 1. `evidence.tsx`: below `lg`, show the quote under its statement. Keep the side column on desktop, and make sure only one copy is announced.
 2. Make page buttons 44 px high on touch screens.
 3. Refresh a pending answer every few seconds, and stop after a minute with the current "ask again" text.
