@@ -71,9 +71,9 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs` and `answers`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers` and `expenses`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
-- Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
+- Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
@@ -84,7 +84,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 ### Upload and ingestion
 
-`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default and oldest first, reviewed ones newest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private. Any signed-in user can call `GET /uploads` (their own submissions, without the reviewer) and `GET /items`.
+`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. `POST /documents/{id}/withdraw` takes an approved one offline for good: it deletes the chunks, keeps the file, and puts the reason on the submission. Admins review with `GET /submissions` (pending by default and oldest first, reviewed ones newest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private. Any signed-in user can call `GET /uploads` (their own submissions, without the reviewer) and `GET /items`.
 
 - `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together.
 - `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
@@ -127,9 +127,10 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `rerank.py` lets Voyage `rerank-3-lite` pick the passages from 100 search results. If it fails, the order of search is kept. The few passages from other manuals next to a named item are not reranked on purpose: the reranker prefers another product's page that has the fact, and the model then mixed the products up.
 - `names.py` recognises item names. A misspelled one only counts when no name in the question is spelled right; then the search uses the right spelling, all manuals are searched as well, and the model is told it is a guess. Digits must match, so mk3 is never taken for mk4. `closeItems` in `web/lib/catalog.ts` does the same for the home page.
 - "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
-- `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count. The web app repeats the number in `lib/answers.ts`.
+- `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count, up to 60 attempts. The web app repeats the number in `lib/answers.ts`.
 - When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
 - `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
+- `spending.py` limits what models may cost in any 24 hours for all users together (`DAILY_LIMIT_USD`, default 1). `reserve` saves the expected cost before a call and `settle` corrects it, so every new paid call needs both. At the limit, questions get 503 `spending_limit` and spec extraction waits. `/extract-specs` and embeddings are not counted.
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
@@ -157,6 +158,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Env vars live in `web/.env` (copy `web/.env.example`). It is separate from the root `.env`, and `AUTH_TOKEN_SECRET` must be the same in both.
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Email goes out over plain SMTP: `lib/email.ts` for accounts and `ai/src/synthkb/mail.py` for voters, both with `SMTP_URL` and `EMAIL_FROM`. Without them, development uses Mailpit and production fails to send. The worker needs `WEB_URL` too, and sends nothing if one is missing.
+- Sign-up needs an invitation unless `OPEN_SIGN_UP=true`. `lib/invite-plugin.ts` holds the rules and table, `lib/invites.ts` what `/review/people` does. A valid token proves the address, so those accounts start confirmed. Only the token's hash is stored.
+- `web/e2e` runs invite-only, with a second server on port 3101 for open sign-up.
 - People must confirm their address before they can sign in, and signing in sends a new link. Sign-up and password reset give the same answer whether or not an account exists; keep it that way. Never put a name from the sign-up form in an email.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
 - `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.

@@ -18,6 +18,7 @@ from synthkb.extract import (
 from synthkb.request_routes import router as requests_router
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
+from synthkb.spending import router as spending_router
 
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ def create_app(
     app.include_router(documents_router)
     app.include_router(requests_router)
     app.include_router(search_router)
+    app.include_router(spending_router)
 
     @app.post("/extract-specs", response_model=ItemSpecs)
     async def extract_specs(

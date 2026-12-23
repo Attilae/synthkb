@@ -24,7 +24,9 @@ def fake_extractor() -> OpenRouterExtractor:
                 if found := re.search(pattern, body):
                     specs[field] = {"value": int(found[1]), "page": int(page)}
         choice = {"finish_reason": "stop", "message": {"content": json.dumps(specs)}}
-        return httpx.Response(200, json={"model": "fake", "choices": [choice]})
+        return httpx.Response(
+            200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
+        )
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
     return OpenRouterExtractor(client, "fake", ["fake"])
@@ -48,7 +50,9 @@ def fake_writer() -> Writer:
                 draft = {"evidence": "stated", "title": "Here it is", "points": [point]}
                 break
         choice = {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}
-        return httpx.Response(200, json={"model": "fake", "choices": [choice]})
+        return httpx.Response(
+            200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
+        )
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     return openrouter_writer(client, "fake", ["fake"])

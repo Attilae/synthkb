@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { type ReactNode, useActionState, useId, useState } from "react";
 import {
   buttonClass,
   dangerButtonClass,
@@ -10,7 +10,7 @@ import {
   outlineButtonClass,
 } from "@/components/styles";
 import { type Item, itemKinds, itemTitle } from "@/lib/uploads";
-import { approve, reject, retry } from "./actions";
+import { approve, reject, retry, withdraw } from "./actions";
 
 function Problem({ children }: { children?: string }) {
   if (!children) return null;
@@ -143,13 +143,61 @@ function Approve({
 }
 
 function Reject({ submissionId, cancel }: { submissionId: number; cancel: () => void }) {
-  const [state, action, pending] = useActionState(reject, {});
+  return (
+    <ReasonForm
+      action={reject}
+      question="Why are you rejecting it?"
+      hint="The person who sent it will see this."
+      buttons={["Reject upload", "Rejecting…"]}
+      cancel={cancel}
+    >
+      <input type="hidden" name="submission_id" value={submissionId} />
+    </ReasonForm>
+  );
+}
+
+export function Withdraw(props: { submissionId: number; documentId: number }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) {
+    return (
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        className={`${outlineButtonClass} self-start`}
+      >
+        Withdraw this manual
+      </button>
+    );
+  }
+  return (
+    <ReasonForm
+      action={withdraw}
+      question="Why are you withdrawing it?"
+      hint="It disappears from search and answers at once. To bring it back, someone has to upload it again. The person who sent it will see the reason."
+      buttons={["Withdraw", "Withdrawing…"]}
+      cancel={() => setAsking(false)}
+    >
+      <input type="hidden" name="submission_id" value={props.submissionId} />
+      <input type="hidden" name="document_id" value={props.documentId} />
+    </ReasonForm>
+  );
+}
+
+function ReasonForm(props: {
+  action: typeof reject;
+  question: string;
+  hint: string;
+  buttons: [string, string];
+  cancel: () => void;
+  children: ReactNode;
+}) {
+  const [state, action, pending] = useActionState(props.action, {});
   const hint = useId();
   return (
     <form action={action} className="flex flex-col gap-4">
-      <input type="hidden" name="submission_id" value={submissionId} />
+      {props.children}
       <label className={fieldClass}>
-        Why are you rejecting it?
+        {props.question}
         <textarea
           name="reason"
           rows={3}
@@ -160,14 +208,14 @@ function Reject({ submissionId, cancel }: { submissionId: number; cancel: () => 
         />
       </label>
       <p id={hint} className="-mt-2 text-[15px] text-muted">
-        The person who sent it will see this.
+        {props.hint}
       </p>
       <Problem>{pending ? undefined : state.error}</Problem>
       <div className="flex flex-wrap gap-3">
         <button type="submit" disabled={pending} className={`${dangerButtonClass} grow`}>
-          {pending ? "Rejecting…" : "Reject upload"}
+          {props.buttons[pending ? 1 : 0]}
         </button>
-        <button type="button" onClick={cancel} className={`${outlineButtonClass} grow`}>
+        <button type="button" onClick={props.cancel} className={`${outlineButtonClass} grow`}>
           Cancel
         </button>
       </div>

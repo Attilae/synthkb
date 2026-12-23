@@ -542,6 +542,34 @@ def test_two_workers_do_not_take_the_same_job(client, engine, pdf) -> None:
         assert sum(result is not None for result in pool.map(claim, range(4))) == 1
 
 
+def test_an_admin_withdraws_a_manual(client, engine, storage, pdf) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    [own] = client.get("/uploads", headers=auth()).json()
+    document_id = own["document"]["id"]
+    url = f"/documents/{document_id}/withdraw"
+    body = {"reason": "The maker asked us to"}
+
+    def withdraw(headers):
+        return client.post(url, json=body, headers=headers)
+
+    admin = auth(**ADMIN)
+    assert withdraw(auth()).status_code == 403
+    assert withdraw(admin).json()["detail"]["error"] == "not_withdrawable"
+    assert approve(client, submission_id).status_code == 200
+    run_next_job(engine, storage, voyage())
+    assert client.post(url, json={"reason": " "}, headers=admin).status_code == 422
+    assert withdraw(admin).json()["status"] == "withdrawn"
+    assert state(engine, document_id) == ("withdrawn", [])
+    assert withdraw(admin).status_code == 409
+    assert rerun(client, document_id).status_code == 409
+
+    [own] = client.get("/uploads", headers=auth()).json()
+    assert (own["document"]["status"], own["reason"]) == ("withdrawn", body["reason"])
+    assert client.get("/catalog").json() == []
+    assert not run_next_job(engine, storage, voyage(), lambda pages: pytest.fail("read"))
+    assert upload(client, pdf).status_code == 201
+
+
 def test_a_document_withdrawn_during_the_job_stays_hidden(
     client, engine, storage, pdf
 ) -> None:

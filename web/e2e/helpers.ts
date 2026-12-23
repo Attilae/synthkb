@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { test as base, expect, type Page } from "@playwright/test";
 import { Client } from "pg";
 import { signAiToken } from "../lib/ai-token";
+import { hashToken } from "../lib/invite-plugin";
 import type { Role } from "../lib/roles";
 import { aiUrl, authTokenSecret, databaseUrl, mailUrl } from "./env";
 
@@ -45,31 +46,38 @@ export async function signIn(page: Page, email: string, secret = password) {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-/** Create an account, confirm its address and sign in. */
+async function query(sql: string, values: unknown[]) {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(sql, values);
+  } finally {
+    await client.end();
+  }
+}
+
+/** Accept an invitation. Leaves the page signed in. */
 export async function signUp(page: Page, name = "Test Person") {
   const email = `${randomUUID()}@example.com`;
-  await page.goto("/sign-up");
+  const token = randomUUID();
+  // accounts.spec.ts sends one from the page.
+  await query(
+    `INSERT INTO invite (id, email, "tokenHash", "invitedBy", "createdAt", "expiresAt")
+     VALUES ($1, $2, $3, 'e2e', now(), now() + interval '1 hour')`,
+    [randomUUID(), email, hashToken(token)],
+  );
+  await page.goto(`/sign-up?invite=${token}`);
+  await expect(field(page, "Email")).toHaveValue(email);
   await field(page, "Name").fill(name);
-  await field(page, "Email").fill(email);
   await field(page, "Password").fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-  await page.goto(linkIn(await emailTo(email, "Confirm your email")));
-  await expect(page.getByText("Your email address is confirmed.")).toBeVisible();
-  await signIn(page, email);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   return email;
 }
 
 /** There is no page for this yet; the first admin comes from the command line. */
 export async function makeAdmin(email: string) {
-  const client = new Client({ connectionString: databaseUrl });
-  await client.connect();
-  try {
-    await client.query(`UPDATE "user" SET role = 'admin' WHERE email = $1`, [email]);
-  } finally {
-    await client.end();
-  }
+  await query(`UPDATE "user" SET role = 'admin' WHERE email = $1`, [email]);
 }
 
 /** Call the AI service as the web server would for a user with this role. */

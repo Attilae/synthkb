@@ -11,7 +11,7 @@ import {
   uploadTitle,
 } from "@/lib/uploads";
 import { userNames } from "@/lib/users";
-import { Decision, Retry } from "./decision";
+import { Decision, Retry, Withdraw } from "./decision";
 import { ReviewBar, reviewTabs } from "./review-bar";
 
 export const metadata: Metadata = { title: "Review uploads | Synth KB" };
@@ -113,7 +113,6 @@ const outcomes: Partial<Record<Submission["document"]["status"], string>> = {
   processing: "Approved. The manual is being prepared for search.",
   published: "Published. It can be searched, and its specs are under Specs.",
   failed: "Approved, but preparing it for search failed.",
-  withdrawn: "Withdrawn. It can no longer be searched.",
 };
 
 function Selected({
@@ -180,15 +179,19 @@ function Selected({
           />
         ) : (
           <div
-            className={`flex flex-col items-start gap-3 rounded-md p-4 ${document.status === "rejected" || document.status === "failed" ? "bg-danger-pale" : "bg-action-pale"}`}
+            className={`flex flex-col items-start gap-3 rounded-md p-4 ${["rejected", "failed", "withdrawn"].includes(document.status) ? "bg-danger-pale" : "bg-action-pale"}`}
           >
             <p className="font-semibold wrap-anywhere">
-              {outcomes[document.status] ?? `Rejected: ${submission.reason}`}
+              {outcomes[document.status] ??
+                `${document.status === "withdrawn" ? "Withdrawn" : "Rejected"}: ${submission.reason}`}
             </p>
             {document.status === "failed" && (
               <Retry submissionId={submission.id} documentId={document.id} />
             )}
           </div>
+        )}
+        {submission.status === "approved" && document.status !== "withdrawn" && (
+          <Withdraw submissionId={submission.id} documentId={document.id} />
         )}
       </section>
     </>

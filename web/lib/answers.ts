@@ -37,6 +37,8 @@ export function askError(code: string): string {
   switch (code) {
     case "daily_limit":
       return "You have asked 30 questions in the last 24 hours, which is the limit. Try again later.";
+    case "spending_limit":
+      return "Synth KB has reached its limit for answers today. Try again later.";
     case "item_not_found":
       return "That item no longer exists. Ask from the home page instead.";
     case "status_422":

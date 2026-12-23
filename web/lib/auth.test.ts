@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { getMigrations } from "better-auth/db/migration";
 import { Client, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { INVITE_HEADER } from "./invite-header";
+import { hashToken } from "./invite-plugin";
 
 const server = process.env.TEST_DATABASE_URL;
 const origin = "http://localhost:3000";
@@ -34,6 +36,7 @@ describe.skipIf(!server)("auth", () => {
     vi.stubEnv("DATABASE_URL", url.href);
     vi.stubEnv("BETTER_AUTH_SECRET", "s".repeat(32));
     vi.stubEnv("BETTER_AUTH_URL", origin);
+    vi.stubEnv("OPEN_SIGN_UP", "true");
     ({ auth } = await import("./auth"));
     await (await getMigrations(auth.options)).runMigrations();
   });
@@ -45,11 +48,11 @@ describe.skipIf(!server)("auth", () => {
   });
 
   /** Through the HTTP handler, as a browser would. */
-  function post(path: string, body: object, cookie = "") {
+  function post(path: string, body: object, cookie = "", headers = {}) {
     return auth.handler(
       new Request(`${origin}/api/auth${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie },
+        headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie, ...headers },
         body: JSON.stringify(body),
       }),
     );
@@ -120,6 +123,58 @@ describe.skipIf(!server)("auth", () => {
     expect(await roleOf(cookie)).toBe("user");
     expect((await post("/sign-out", {}, cookie)).status).toBe(200);
     expect(await roleOf(cookie)).toBeUndefined();
+  });
+
+  describe("invitations", () => {
+    async function invite(email: string, days = 1) {
+      const token = randomUUID();
+      const { adapter } = await auth.$context;
+      await adapter.create({
+        model: "invite",
+        data: {
+          email,
+          tokenHash: hashToken(token),
+          invitedBy: "admin",
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + days * 86_400_000),
+        },
+      });
+      return token;
+    }
+    const accept = (email: string, token?: string) =>
+      post("/sign-up/email", { name: "Test", email, password }, "", {
+        ...(token && { [INVITE_HEADER]: token }),
+      });
+
+    beforeAll(() => void vi.stubEnv("OPEN_SIGN_UP", ""));
+    afterAll(() => void vi.stubEnv("OPEN_SIGN_UP", "true"));
+
+    it("creates a confirmed account, once", async () => {
+      const token = await invite("invited@example.com");
+      const count = sent.length;
+      expect((await accept("Invited@example.com", token)).status).toBe(200);
+      expect(sent).toHaveLength(count);
+      expect(await roleOf(cookieOf(await signIn("invited@example.com")))).toBe("user");
+      expect((await accept("invited@example.com", token)).status).toBe(403);
+    });
+
+    it("refuses everyone else alike, whether or not they have an account", async () => {
+      const other = await invite("someone@example.com");
+      const old = await invite("late@example.com", -1);
+      const refused = async (email: string, token?: string) => {
+        const response = await accept(email, token);
+        expect(response.status).toBe(403);
+        return (await response.json()).code;
+      };
+      const count = sent.length;
+      expect(await refused("invited@example.com")).toBe("INVITE_REQUIRED");
+      expect(await refused("stranger@example.com")).toBe("INVITE_REQUIRED");
+      expect(await refused("invited@example.com", other)).toBe("INVITE_INVALID");
+      expect(await refused("stranger@example.com", other)).toBe("INVITE_INVALID");
+      expect(await refused("late@example.com", old)).toBe("INVITE_INVALID");
+      expect(await refused("stranger@example.com", "made up")).toBe("INVITE_INVALID");
+      expect(sent).toHaveLength(count);
+    });
   });
 
   it("asks for a confirmed address, and never repeats the name in an email", async () => {

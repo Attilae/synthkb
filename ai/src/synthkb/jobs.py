@@ -27,6 +27,7 @@ from synthkb.models import (
     Chunk,
     Document,
     DocumentStatus,
+    ExpenseKind,
     IngestionJob,
     JobKind,
     JobStatus,
@@ -35,6 +36,7 @@ from synthkb.parse import ParseError, parse_pdf
 from synthkb.requests import fulfil_matching
 from synthkb.search import published_chunks
 from synthkb.specs import ItemSpecs
+from synthkb.spending import can_spend
 from synthkb.storage import Storage, document_key
 
 MAX_ATTEMPTS = 3
@@ -227,10 +229,12 @@ def run_next_job(
 ) -> bool:
     """Run one job if one is due. No transaction is open during the slow part.
 
-    Without `read_specs`, extraction jobs wait for a worker that has one.
+    Without `read_specs`, extraction jobs wait for a worker that has one. They
+    also wait when the daily spending limit is reached.
     """
-    kinds = tuple(JobKind) if read_specs else (JobKind.INGEST,)
     with Session(engine) as session:
+        extract = read_specs and can_spend(session, ExpenseKind.SPECS)
+        kinds = tuple(JobKind) if extract else (JobKind.INGEST,)
         claim = claim_job(session, kinds)
     if claim is None:
         return False

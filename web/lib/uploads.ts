@@ -83,7 +83,11 @@ export function uploadStatus({ reason, document }: Upload): {
     case "rejected":
       return { label: "Rejected", note: `Reason: ${reason}`, tone: "refused" };
     case "withdrawn":
-      return { label: "Withdrawn", note: "It can no longer be searched.", tone: "refused" };
+      return {
+        label: "Withdrawn",
+        note: reason ? `Reason: ${reason}` : "It can no longer be searched.",
+        tone: "refused",
+      };
   }
 }
 

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
+import { INVITE_HEADER } from "@/lib/invite-header";
 import { buttonClass, fieldClass, inputClass, linkClass } from "./styles";
 
 type Mode = "sign-in" | "sign-up" | "forgot" | "reset";
@@ -34,11 +35,14 @@ function problem(error: { status: number; code?: string; message?: string }): st
 export function AuthForm({
   mode,
   token,
+  invite,
   children,
 }: {
   mode: Mode;
   /** From the link in the email, to choose a new password. */
   token?: string;
+  /** From an invitation, which also proves the address. */
+  invite?: { token: string; email: string };
   children?: ReactNode;
 }) {
   const router = useRouter();
@@ -54,17 +58,22 @@ export function AuthForm({
     const password = String(form.get("password"));
     const send = {
       "sign-in": () => authClient.signIn.email({ email, password }),
-      "sign-up": () => authClient.signUp.email({ name: String(form.get("name")), email, password }),
+      "sign-up": () =>
+        authClient.signUp.email(
+          { name: String(form.get("name")), email, password },
+          { headers: invite && { [INVITE_HEADER]: invite.token } },
+        ),
       forgot: () => authClient.requestPasswordReset({ email, redirectTo: "/reset-password" }),
       reset: () => authClient.resetPassword({ newPassword: password, token }),
     }[mode];
     setPending(true);
     setError(undefined);
     try {
-      const result = await send();
+      let result = await send();
+      if (invite && !result.error) result = await authClient.signIn.email({ email, password });
       if (result.error) {
         setError(problem(result.error));
-      } else if (mode === "sign-up" || mode === "forgot") {
+      } else if ((mode === "sign-up" && !invite) || mode === "forgot") {
         setSentTo(email);
       } else {
         router.push(mode === "reset" ? "/sign-in?reset=1" : "/");
@@ -118,7 +127,15 @@ export function AuthForm({
         {mode !== "reset" && (
           <label className={fieldClass}>
             Email
-            <input name="email" type="email" required autoComplete="email" className={inputClass} />
+            <input
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              readOnly={Boolean(invite)}
+              defaultValue={invite?.email}
+              className={`${inputClass} read-only:bg-desk`}
+            />
           </label>
         )}
         {mode !== "forgot" && (

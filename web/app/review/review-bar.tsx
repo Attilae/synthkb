@@ -11,7 +11,7 @@ export const reviewTabs: [SubmissionStatus, string][] = [
   ["rejected", "Rejected"],
 ];
 
-const titles = { specs: "Check specs", requests: "Review requests" };
+const titles = { specs: "Check specs", requests: "Review requests", people: "Invite people" };
 
 /** The title and tabs of the review pages, with how much is left to do. */
 export async function ReviewBar({
@@ -19,12 +19,13 @@ export async function ReviewBar({
   current,
 }: {
   user: CurrentUser;
-  current: SubmissionStatus | "specs" | "requests";
+  current: SubmissionStatus | keyof typeof titles;
 }) {
-  const [waiting, specs, requests] = await Promise.all([
+  const [waiting, specs, requests, spending] = await Promise.all([
     aiGet<{ submissions: Submission[] }>(user, "/submissions?limit=100"),
     aiGet<SpecsReview[]>(user, "/specs"),
     aiGet<RequestBoard>(user, "/requests?limit=100"),
+    aiGet<{ spent: number; limit: number }>(user, "/spending"),
   ]);
   const count = (rows?: unknown[]) =>
     rows ? ` (${rows.length}${rows.length === 100 ? "+" : ""})` : "";
@@ -40,6 +41,7 @@ export async function ReviewBar({
       href: "/review/requests",
       label: `Requests${count(requests?.active.filter(({ status }) => status === "open"))}`,
     },
+    { key: "people", href: "/review/people", label: "People" },
   ];
   return (
     <div className="bg-foreground text-background">
@@ -57,6 +59,13 @@ export async function ReviewBar({
             </Link>
           ))}
         </nav>
+        {spending && (
+          <p className="w-full text-[15px]">
+            AI costs in the last 24 hours: ${spending.spent.toFixed(2)} of $
+            {spending.limit.toFixed(2)}
+            {spending.spent > spending.limit * 0.8 && ". Answers stop at the limit."}
+          </p>
+        )}
       </div>
     </div>
   );

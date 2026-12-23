@@ -2,6 +2,8 @@
 // playwright.config.ts starts. None of this is read from .env, so the tests
 // cannot reach a development database.
 export const webUrl = "http://localhost:3100";
+/** The same build, but anyone can create an account. */
+export const openWebUrl = "http://localhost:3101";
 export const aiPort = 8100;
 export const aiUrl = `http://127.0.0.1:${aiPort}`;
 export const databaseUrl = "postgresql://synthkb:synthkb@127.0.0.1:55432/synthkb";
@@ -26,6 +28,7 @@ export const webEnv = {
 export const aiEnv = {
   ...mailEnv,
   WEB_URL: webUrl,
+  DAILY_LIMIT_USD: "1000",
   DATABASE_URL: databaseUrl,
   AUTH_TOKEN_SECRET: authTokenSecret,
   S3_ENDPOINT_URL: "http://127.0.0.1:58333",

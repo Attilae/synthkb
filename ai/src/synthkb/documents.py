@@ -14,7 +14,7 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, load_only
 from starlette.concurrency import run_in_threadpool
@@ -23,6 +23,7 @@ from synthkb.auth import CurrentAdmin, CurrentUser, User
 from synthkb.database import get_session
 from synthkb.jobs import has_active_job
 from synthkb.models import (
+    Chunk,
     Document,
     DocumentStatus,
     IngestionJob,
@@ -449,6 +450,40 @@ def rerun_ingestion(
     if document.status is DocumentStatus.FAILED:
         document.status = DocumentStatus.APPROVED
     session.add(IngestionJob(document_id=document.id))
+    session.commit()
+    return ReviewState(
+        document_id=document.id, item_id=document.item_id, status=document.status
+    )
+
+
+@router.post("/documents/{document_id}/withdraw")
+def withdraw_document(
+    document_id: int,
+    admin: CurrentAdmin,
+    session: DatabaseSession,
+    withdrawal: Rejection,
+) -> ReviewState:
+    """Take an approved manual out of search, answers and the catalog.
+
+    Its text is deleted. The file is kept, and may be uploaded again. A running
+    job notices the status and publishes nothing.
+    """
+    document = session.get(Document, document_id, with_for_update=True)
+    if document is None:
+        raise error(404, "document_not_found")
+    if document.status in (*INACTIVE, DocumentStatus.PENDING_REVIEW):
+        raise error(409, "not_withdrawable", status=document.status)
+    document.status = DocumentStatus.WITHDRAWN
+    document.withdrawn_by = admin.id
+    session.execute(delete(Chunk).where(Chunk.document_id == document.id))
+    session.execute(
+        update(Submission)
+        .where(
+            Submission.document_id == document.id,
+            Submission.status == SubmissionStatus.APPROVED,
+        )
+        .values(reason=withdrawal.reason)
+    )
     session.commit()
     return ReviewState(
         document_id=document.id, item_id=document.item_id, status=document.status

@@ -79,6 +79,19 @@ test("an uploaded manual is approved, published and found", async ({ page }) => 
   await openReview(page, `E2E ${word}`);
   await page.getByRole("button", { name: "Approve" }).click();
   await expect.poll(() => search(word), { timeout: 30_000 }).toHaveLength(2);
+
+  // The newest approved one comes first.
+  await page.goto("/review?status=approved");
+  await expect(page.getByRole("heading", { name: `E2E ${word}` })).toBeVisible();
+  await page.getByRole("button", { name: "Withdraw this manual" }).click();
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await expect(page.getByText("Give a reason first.")).toBeVisible();
+  await field(page, "Why are you withdrawing it?").fill("The maker asked us to.");
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await expect(page.getByText("Withdrawn: The maker asked us to.")).toBeVisible();
+  expect(await search(word)).toHaveLength(1);
+  await page.goto("/upload");
+  await expect(page.getByText("Reason: The maker asked us to.").first()).toBeVisible();
 });
 
 test("a rejected uploader sees the reason, and others cannot see the file", async ({

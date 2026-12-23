@@ -33,6 +33,7 @@ TABLES = {
     "request_votes",
     "ingestion_jobs",
     "answers",
+    "expenses",
 }
 
 
