@@ -42,9 +42,21 @@ pnpm exec playwright install --only-shell chromium  # in web/, once
 pnpm test:e2e                                       # in web/; builds the app and starts the API, worker and web server
 ```
 
-CI (`.github/workflows/ci.yml`) runs the `ai`, `web`, `integration` and `e2e` jobs on every push to any branch. Lint is not covered, so run it locally.
+CI (`.github/workflows/ci.yml`) runs the `ai`, `web`, `integration`, `images` and `e2e` jobs on every push to any branch. Lint is not covered, so run it locally.
 
 Branches: `develop` is the default. Branch features from it and merge them back; `main` is for releases.
+
+### Deployment
+
+`docs/deployment.md` has the steps. Railway deploys `main` after CI passes, from `.railway/railway.ts`, which describes every service.
+
+- Applying that file deletes what is missing from it. Railway's older `railway.json` format is retired, so don't add one.
+- `ai/Dockerfile` serves both the API and the worker; `web/Dockerfile` keeps `node_modules` because the Better Auth CLI runs migrations before each deploy. `auth` is therefore a normal dependency.
+- `docker/check-images.sh` builds the images and runs them with `compose.images.yml` on Railway's Postgres image. Run it after changing a Dockerfile, a migration command or startup.
+- A new setting goes in `.railway/railway.ts`, both `.env.example` files where it applies, and, if the app cannot work without it, the health check (`REQUIRED_SETTINGS` in `api.py`, `app/api/health/route.ts`). Health checks leave out the database on purpose: Railway restarts what is unhealthy.
+- On SIGTERM the worker finishes its job and exits, so its draining time must be longer than a job.
+- Migrations run while the old version still serves, so they must work with both.
+- The visitor's address comes from `x-real-ip` (`lib/auth.ts`). Without one, everyone shares one sign-in limit.
 
 ### Integration and e2e tests
 

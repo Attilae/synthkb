@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import signal
 import time
 from collections.abc import Callable
 from functools import partial
@@ -88,13 +89,22 @@ def worker(
     """Publish approved documents, email voters, and extract specs."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    stopping = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    # A deploy sends SIGTERM. Finishing the current job first matters: a job that
+    # is cut off waits for its lease to end and loses one of its attempts.
+    signal.signal(signal.SIGTERM, stop)
     engine, storage, embedders = get_engine(), storage_from_env(), embedders_from_env()
     with asyncio.Runner() as runner:
         read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
-        while True:
+        while not stopping:
             if run_next_job(engine, storage, embedders, read_specs):
                 continue
             if send_notice():

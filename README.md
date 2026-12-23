@@ -33,6 +33,8 @@ Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): lin
 
 `DATABASE_URL` for the local database is in `.env.example`. CI runs all tests on every push to any branch.
 
+[docs/deployment.md](docs/deployment.md) explains how to put it online. `docker/check-images.sh` builds the production images and checks that they start.
+
 The integration and end-to-end tests use throwaway services, separate from the local ones:
 
 ```console

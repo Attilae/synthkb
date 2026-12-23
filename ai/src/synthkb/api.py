@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from collections.abc import Callable
 from typing import Annotated
 
@@ -23,6 +24,8 @@ from synthkb.spending import router as spending_router
 
 logger = logging.getLogger(__name__)
 
+REQUIRED_SETTINGS = ("AUTH_TOKEN_SECRET", "DATABASE_URL", "S3_BUCKET")
+
 
 def create_app(
     get_extractor: Callable[[], Extractor], timeout: float = 30
@@ -34,6 +37,18 @@ def create_app(
     app.include_router(requests_router)
     app.include_router(search_router)
     app.include_router(spending_router)
+
+    @app.get("/health")
+    def health() -> str:
+        """The host sends no traffic to a new version until this answers 200.
+
+        It leaves out the database: the host also restarts what is unhealthy.
+        """
+        missing = [name for name in REQUIRED_SETTINGS if not os.environ.get(name)]
+        if missing:
+            logger.error("not healthy, settings missing: %s", ", ".join(missing))
+            raise HTTPException(status_code=503, detail={"error": "missing_settings"})
+        return "ok"
 
     @app.post("/extract-specs", response_model=ItemSpecs)
     async def extract_specs(
