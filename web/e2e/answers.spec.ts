@@ -9,6 +9,7 @@ import {
   linkIn,
   password,
   publish,
+  query,
   signIn,
   signUp,
   test,
@@ -132,4 +133,51 @@ test("a question without a passed check costs nothing", async ({ page }) => {
   await expect(question(page)).toHaveValue("Does it oscillate?");
   expect(sent).toBe(0);
   expect((await page.context().cookies()).map(({ name }) => name)).not.toContain("visitor");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("a quote opens below its statement, and a pending answer appears by itself", async ({
+    page,
+  }) => {
+    const name = `Tapped${randomUUID().slice(0, 8)}`;
+    await publish(name, "The oscillate button repeats the envelope");
+    const catalog = async () => (await ai("user", "/catalog")).text();
+    await expect.poll(catalog, { timeout: 30_000 }).toContain(name);
+    await page.goto(openWebUrl);
+    await question(page).fill(`Does ${name} oscillate?`);
+    await press(page);
+    await expect(page.getByRole("heading", { name: "Here it is" })).toBeVisible();
+    const id = Number(page.url().split("/").at(-1));
+
+    // The fake model makes one statement; checking needs several.
+    await query(
+      `UPDATE answers SET status = 'pending', title = NULL, created_at = now(), points = (
+         SELECT jsonb_agg(points->0 || jsonb_build_object('text', 'Statement ' || n || repeat(' and more', 20)))
+         FROM generate_series(1, 6) n
+       ) WHERE id = $1`,
+      [id],
+    );
+    await page.reload();
+    await expect(page.getByText("The answer appears here by itself.")).toBeVisible();
+    await question(page).fill("Something else");
+    await query("UPDATE answers SET status = 'answered', title = 'Here it is' WHERE id = $1", [id]);
+    await expect(page.getByRole("heading", { name: "Here it is" })).toBeVisible();
+    await expect(question(page)).toHaveValue("Something else");
+
+    const buttons = page.getByRole("button", { name: "Show the quote from page 1" });
+    await expect(buttons).toHaveCount(6);
+    const fifth = buttons.nth(4);
+    await fifth.scrollIntoViewIfNeeded();
+    const before = (await fifth.boundingBox())!;
+    expect(before.height).toBeGreaterThanOrEqual(44);
+    await fifth.tap();
+    await expect(page.getByRole("figure")).toHaveCount(1);
+    await expect(page.getByRole("figure").getByRole("blockquote")).toBeInViewport();
+    const after = (await fifth.boundingBox())!;
+    expect(Math.abs(after.y - before.y)).toBeLessThan(2);
+    const quote = (await page.getByRole("figure").boundingBox())!;
+    expect(quote.y - after.y).toBeLessThan(100);
+  });
 });

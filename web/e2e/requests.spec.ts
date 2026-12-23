@@ -83,7 +83,8 @@ test("an admin accepts, merges and declines requests", async ({ page }) => {
   await open(first);
   await field(page, "Why are you declining it?").fill("Not a synth");
   await page.getByRole("button", { name: "Decline" }).click();
-  await expect(page.getByRole("heading", { name: "Review requests" })).toBeVisible();
+  // Where saving a decision leads. Leaving earlier would cancel it.
+  await expect(page).toHaveURL("/review/requests");
   await page.goto("/requests");
   await expect(row(page, first)).toContainText("Declined: Not a synth");
   await expect(row(page, second)).toHaveCount(0);
