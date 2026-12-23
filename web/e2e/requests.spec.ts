@@ -57,7 +57,7 @@ test("a requested manual collects votes and is linked once it is published", asy
 test("an admin accepts, merges and declines requests", async ({ page }) => {
   const [first, second] = [unique(), unique()];
   await page.goto("/review/requests");
-  await expect(page).toHaveURL("/sign-in");
+  await expect(page).toHaveURL("/sign-in?next=%2Freview%2Frequests");
   await makeAdmin(await signUp(page));
   await request(page, first);
   await expect(page.getByText(`Requested: E2E ${first}.`)).toBeVisible();

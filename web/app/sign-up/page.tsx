@@ -5,6 +5,7 @@ import { AuthForm, AuthPage } from "@/components/auth-form";
 import { linkClass } from "@/components/styles";
 import { signUpIsOpen } from "@/lib/invite-plugin";
 import { invitedEmail } from "@/lib/invites";
+import { turnstileKeys } from "@/lib/turnstile";
 
 export const metadata: Metadata = {
   title: "Create account | Synth KB",
@@ -32,7 +33,9 @@ async function SignUp({ searchParams }: Pick<PageProps<"/sign-up">, "searchParam
       </AuthPage>
     );
   }
-  if (signUpIsOpen()) return <AuthForm mode="sign-up" />;
+  if (signUpIsOpen()) {
+    return <AuthForm mode="sign-up" siteKey={turnstileKeys()?.siteKey} />;
+  }
   return (
     <AuthPage title="Synth KB is invite-only">
       <p>

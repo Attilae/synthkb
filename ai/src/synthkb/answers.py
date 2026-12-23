@@ -17,10 +17,10 @@ from typing import Annotated, Any, Literal, NamedTuple
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
-from synthkb.auth import CurrentUser
+from synthkb.auth import CurrentAsker, User, Visitor
 from synthkb.documents import DatabaseSession, ItemSummary, error
 from synthkb.embed import Embedders, embed_query, embedders_from_env
 from synthkb.models import (
@@ -36,7 +36,7 @@ from synthkb.openrouter import Reply, chat_request, read_reply, settings
 from synthkb.rerank import Reranker, best_first, reranker_from_env
 from synthkb.search import SearchResult, search_chunks
 from synthkb.specs import Cited, ItemSpecs
-from synthkb.spending import RERANK_COST, LimitReached, reserve, settle
+from synthkb.spending import RERANK_COST, LimitReached, can_spend, reserve, settle
 
 DEFAULT_MODELS = "openai/gpt-6-luna,mistralai/mistral-5-flash"
 # Raise this with every change to SYSTEM, so saved answers can be compared.
@@ -44,6 +44,11 @@ PROMPT_VERSION = 3
 DAILY_QUESTIONS = 30
 # Failed ones are forgiven, but they cost money too.
 DAILY_ATTEMPTS = 60
+# Without an account. Someone who clears their cookies counts as someone new, so the
+# network address has a limit too. It counts every attempt.
+VISITOR_QUESTIONS = 3
+VISITOR_ATTEMPTS = 6
+ADDRESS_ATTEMPTS = 10
 PASSAGES = 15
 # How many search results the reranker picks those from. Search alone often leaves
 # the right page past the 30th place.
@@ -528,47 +533,102 @@ class AnswerPage(BaseModel):
     documents: list[CitedManual]
     items: list[ItemSummary]
     helpful: bool | None
+    # For visitors: how many more they can ask now without an account.
+    questions_left: int | None
 
 
 class Feedback(BaseModel):
     helpful: bool
 
 
-def reserve_question(session: Session, user_id: str, question: str) -> tuple[int, int]:
-    """Count the question before it costs anything, one at a time per user.
+def lock(session: Session, name: str) -> None:
+    """Until the transaction ends."""
+    session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(name, 0))))
 
-    Returns the ids of the answer and of its expense.
-    """
-    session.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(user_id, 0)))
-    )
+
+def count_questions(session: Session, asker_id: str) -> tuple[int, int]:
+    """In the last 24 hours: those that count, and all attempts."""
     # A failure on our side does not use up a question.
     counted = func.count().filter(Answer.status != AnswerStatus.FAILED)
     asked, attempts = session.execute(
         select(counted, func.count())
         .select_from(Answer)
         .where(
-            Answer.user_id == user_id,
+            Answer.user_id == asker_id,
             Answer.created_at > func.now() - timedelta(days=1),
         )
     ).one()
-    if asked >= DAILY_QUESTIONS or attempts >= DAILY_ATTEMPTS:
+    return asked, attempts
+
+
+def check_address(session: Session, address: str) -> None:
+    lock(session, address)
+    attempts = session.scalar(
+        select(func.count())
+        .select_from(Answer)
+        .where(
+            Answer.visitor_address == address,
+            Answer.created_at > func.now() - timedelta(days=1),
+        )
+    )
+    if attempts >= ADDRESS_ATTEMPTS:
+        raise error(429, "visitor_busy")
+
+
+def reserve_question(
+    session: Session, asker: User | Visitor, question: str
+) -> tuple[int, int]:
+    """Count the question before it costs anything, one at a time per asker.
+
+    Returns the ids of the answer and of its expense.
+    """
+    visitor = isinstance(asker, Visitor)
+    lock(session, asker.id)
+    asked, attempts = count_questions(session, asker.id)
+    if visitor:
+        if asked >= VISITOR_QUESTIONS or attempts >= VISITOR_ATTEMPTS:
+            raise error(429, "visitor_limit", limit=VISITOR_QUESTIONS)
+        check_address(session, asker.address)
+    elif asked >= DAILY_QUESTIONS or attempts >= DAILY_ATTEMPTS:
         raise error(429, "daily_limit", limit=DAILY_QUESTIONS)
+    kind = ExpenseKind.VISITOR_ANSWER if visitor else ExpenseKind.ANSWER
     try:
-        expense = reserve(session, ExpenseKind.ANSWER)
+        expense = reserve(session, kind)
     except LimitReached:
+        # An account only helps while there is something left for accounts.
+        if visitor and can_spend(session, ExpenseKind.ANSWER):
+            logger.warning("the daily spending limit for visitors is reached")
+            raise error(503, "visitor_busy") from None
         logger.warning("the daily spending limit is reached")
         raise error(503, "spending_limit") from None
-    answer = Answer(user_id=user_id, question=question)
+    answer = Answer(
+        user_id=asker.id,
+        question=question,
+        visitor_address=asker.address if visitor else None,
+    )
     session.add(answer)
     session.commit()
     return answer.id, expense.id
 
 
+def forget_addresses(engine: Engine) -> None:
+    """Erase the hashed addresses that no longer count towards a limit."""
+    with Session(engine) as session:
+        session.execute(
+            update(Answer)
+            .where(
+                Answer.visitor_address.is_not(None),
+                Answer.created_at <= func.now() - timedelta(days=1),
+            )
+            .values(visitor_address=None)
+        )
+        session.commit()
+
+
 @router.post("/answers", status_code=201)
 def ask(
     body: Question,
-    user: CurrentUser,
+    asker: CurrentAsker,
     session: DatabaseSession,
     embedders: Annotated[Embedders, Depends(embedders_from_env)],
     rerank: Annotated[Reranker, Depends(reranker_from_env)],
@@ -576,7 +636,7 @@ def ask(
 ) -> AnswerCreated:
     if body.item_id is not None and session.get(Item, body.item_id) is None:
         raise error(404, "item_not_found")
-    answer_id, expense_id = reserve_question(session, user.id, body.question)
+    answer_id, expense_id = reserve_question(session, asker, body.question)
     start = time.monotonic()
     written = None
     # Nothing is spent until the model is asked. None: asked, at an unknown cost.
@@ -629,18 +689,18 @@ def ask(
     return AnswerCreated(id=answer.id, status=answer.status)
 
 
-def own_answer(session: Session, answer_id: int, user_id: str) -> Answer:
+def own_answer(session: Session, answer_id: int, asker_id: str) -> Answer:
     answer = session.get(Answer, answer_id)
-    if answer is None or answer.user_id != user_id:
+    if answer is None or answer.user_id != asker_id:
         raise error(404, "answer_not_found")
     return answer
 
 
 @router.get("/answers/{answer_id}")
 def view_answer(
-    answer_id: int, user: CurrentUser, session: DatabaseSession
+    answer_id: int, asker: CurrentAsker, session: DatabaseSession
 ) -> AnswerPage:
-    answer = own_answer(session, answer_id, user.id)
+    answer = own_answer(session, answer_id, asker.id)
     points = [Point.model_validate(point) for point in answer.points]
     cited = {row.document_id for point in points for row in point.citations}
     documents = session.scalars(
@@ -657,6 +717,9 @@ def view_answer(
         .where(Item.id.in_(answer.item_ids), Item.id.in_(published))
         .order_by(Item.id)
     )
+    left = None
+    if isinstance(asker, Visitor):
+        left = max(0, VISITOR_QUESTIONS - count_questions(session, asker.id)[0])
     return AnswerPage(
         id=answer.id,
         question=answer.question,
@@ -669,12 +732,13 @@ def view_answer(
         else [CitedManual.model_validate(document) for document in documents],
         items=[ItemSummary.model_validate(item) for item in items],
         helpful=answer.helpful,
+        questions_left=left,
     )
 
 
 @router.put("/answers/{answer_id}/feedback", status_code=204)
 def rate_answer(
-    answer_id: int, body: Feedback, user: CurrentUser, session: DatabaseSession
+    answer_id: int, body: Feedback, asker: CurrentAsker, session: DatabaseSession
 ) -> None:
-    own_answer(session, answer_id, user.id).helpful = body.helpful
+    own_answer(session, answer_id, asker.id).helpful = body.helpful
     session.commit()

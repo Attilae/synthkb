@@ -11,6 +11,9 @@ export const authTokenSecret = "e2e-only-token-secret-0123456789abcdef";
 
 // Mailpit keeps every email that the servers send.
 export const mailUrl = "http://127.0.0.1:58025";
+/** Stands in for Cloudflare, see turnstile.mjs. */
+export const turnstilePort = 8101;
+
 const mailEnv = {
   SMTP_URL: "smtp://127.0.0.1:51025",
   EMAIL_FROM: "Synth KB <hello@synthkb.test>",
@@ -23,12 +26,16 @@ export const webEnv = {
   BETTER_AUTH_URL: webUrl,
   AUTH_TOKEN_SECRET: authTokenSecret,
   AI_SERVICE_URL: aiUrl,
+  TURNSTILE_SITE_KEY: "e2e-site-key",
+  TURNSTILE_SECRET_KEY: "e2e-secret-key",
+  TURNSTILE_VERIFY_URL: `http://127.0.0.1:${turnstilePort}/siteverify`,
 };
 
 export const aiEnv = {
   ...mailEnv,
   WEB_URL: webUrl,
   DAILY_LIMIT_USD: "1000",
+  VISITOR_LIMIT_USD: "1000",
   DATABASE_URL: databaseUrl,
   AUTH_TOKEN_SECRET: authTokenSecret,
   S3_ENDPOINT_URL: "http://127.0.0.1:58333",

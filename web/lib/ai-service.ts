@@ -1,20 +1,24 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
-import { signAiToken } from "./ai-token";
-import type { CurrentUser } from "./session";
+import { connection } from "next/server";
+import { type Caller, signAiToken } from "./ai-token";
 
 /**
- * Call the AI service as this user, or as a visitor with null. Visitors may only
- * read the catalog. The browser never calls the service directly.
+ * Call the AI service as this user or visitor, or as nobody with null, which can only
+ * read public lists. The browser never calls the service directly.
  */
 export async function aiFetch(
-  user: CurrentUser | null,
+  caller: Caller | null,
   path: `/${string}`,
   init: RequestInit = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (user) headers.set("Authorization", `Bearer ${await signAiToken(user)}`);
+  if (caller) {
+    // A token holds the time, so it cannot be made while a page is prerendered.
+    await connection();
+    headers.set("Authorization", `Bearer ${await signAiToken(caller)}`);
+  }
   const base = process.env.AI_SERVICE_URL || "http://localhost:8000";
   return fetch(new URL(path, base), { ...init, headers });
 }
@@ -34,8 +38,8 @@ export async function tryAiFetch(
 }
 
 /** Read JSON, or null if the service is down or refuses. */
-export async function aiGet<T>(user: CurrentUser | null, path: `/${string}`): Promise<T | null> {
-  const response = await tryAiFetch(user, path);
+export async function aiGet<T>(caller: Caller | null, path: `/${string}`): Promise<T | null> {
+  const response = await tryAiFetch(caller, path);
   if (response?.ok) return response.json();
   if (response) console.error(`AI service: ${response.status} for ${path}`);
   return null;

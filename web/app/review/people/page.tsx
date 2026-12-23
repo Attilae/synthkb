@@ -22,7 +22,7 @@ export default function PeoplePage() {
 const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 
 async function People() {
-  const user = await requireAdmin();
+  const user = await requireAdmin("/review/people");
   const invites = await listInvites();
   const now = new Date();
   return (

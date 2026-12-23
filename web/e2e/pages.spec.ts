@@ -23,7 +23,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("pages do not jump while loading, and the menu closes after a choice", async ({ page }) => {
-    for (const path of ["/", "/requests"]) {
+    for (const path of ["/", "/requests", "/privacy"]) {
       expect(await layoutShift(page, path), path).toBeLessThan(0.1);
     }
 

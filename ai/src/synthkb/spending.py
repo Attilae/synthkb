@@ -4,6 +4,9 @@ The expected cost is saved before a call and corrected afterwards. So calls that
 run at the same time cannot pass the limit together, and one that fails halfway
 still counts. Embeddings are not included: only an admin's approval causes them,
 and a whole manual costs less than a cent.
+
+Visitors without an account share a smaller limit inside it, so that bots cannot use
+up the answers of people who have one.
 """
 
 import os
@@ -20,11 +23,13 @@ from synthkb.database import get_session
 from synthkb.models import Expense, ExpenseKind
 
 DEFAULT_LIMIT_USD = 1.0
+DEFAULT_VISITOR_LIMIT_USD = 0.25
 PERIOD = timedelta(days=1)
 # On the high side, in US dollars. An answer usually costs 0.0003 and is written
 # twice at most; a long manual is one large request. Details need a few pages.
 EXPECTED = {
     ExpenseKind.ANSWER: 0.002,
+    ExpenseKind.VISITOR_ANSWER: 0.002,
     ExpenseKind.SPECS: 0.05,
     ExpenseKind.DETAILS: 0.005,
 }
@@ -42,15 +47,26 @@ def daily_limit() -> float:
     return float(os.environ.get("DAILY_LIMIT_USD") or DEFAULT_LIMIT_USD)
 
 
-def spent(session: Session) -> float:
-    recent = Expense.created_at > func.now() - PERIOD
-    return session.scalar(
-        select(func.coalesce(func.sum(Expense.cost), 0)).where(recent)
+def visitor_limit() -> float:
+    return float(os.environ.get("VISITOR_LIMIT_USD") or DEFAULT_VISITOR_LIMIT_USD)
+
+
+def spent(session: Session, kind: ExpenseKind | None = None) -> float:
+    """Over the last 24 hours, on this kind or on everything."""
+    query = select(func.coalesce(func.sum(Expense.cost), 0)).where(
+        Expense.created_at > func.now() - PERIOD
     )
+    return session.scalar(query if kind is None else query.where(Expense.kind == kind))
 
 
 def can_spend(session: Session, kind: ExpenseKind) -> bool:
-    return spent(session) + EXPECTED[kind] <= daily_limit()
+    cost = EXPECTED[kind]
+    if (
+        kind is ExpenseKind.VISITOR_ANSWER
+        and spent(session, kind) + cost > visitor_limit()
+    ):
+        return False
+    return spent(session) + cost <= daily_limit()
 
 
 def reserve(session: Session, kind: ExpenseKind) -> Expense:

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, type ReactNode, Suspense } from "react";
-import { AskForm } from "@/components/ask-form";
+import { AskBox } from "@/components/ask-box";
 import { Faceplate } from "@/components/faceplate";
 import { linkClass, outlineButtonClass } from "@/components/styles";
 import { tryAiFetch } from "@/lib/ai-service";
@@ -93,7 +93,7 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
       </div>
       <div className="border-b border-line">
         <div className="mx-auto w-full max-w-[1400px] px-6 pt-8 pb-4">
-          <AskForm label={`Ask about ${item.name}`} signedIn={user !== null} itemId={item.id} />
+          <AskBox label={`Ask about ${item.name}`} path={`/items/${item.id}`} itemId={item.id} />
         </div>
       </div>
       {specs && (

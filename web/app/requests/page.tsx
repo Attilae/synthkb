@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { linkClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
+import { signInPath } from "@/lib/next-path";
 import { type RequestBoard, requestTitle } from "@/lib/requests";
 import { getCurrentUser } from "@/lib/session";
 import { RequestForm } from "./request-form";
@@ -38,7 +39,7 @@ async function Ask() {
   if (await getCurrentUser()) return <RequestForm />;
   return (
     <p>
-      <Link href="/sign-in" className="font-semibold underline underline-offset-4">
+      <Link href={signInPath("/requests")} className="font-semibold underline underline-offset-4">
         Sign in
       </Link>{" "}
       to request a manual or vote.

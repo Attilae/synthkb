@@ -1,6 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { ai, expect, field, publish, signUp, test } from "./helpers";
+import { openWebUrl } from "./env";
+import {
+  ai,
+  emailTo,
+  expect,
+  field,
+  linkIn,
+  password,
+  publish,
+  signIn,
+  signUp,
+  test,
+} from "./helpers";
 
 const question = (page: Page) =>
   page.getByRole("textbox", { name: "Your question" }).filter({ visible: true });
@@ -13,11 +25,6 @@ test("a signed-in user gets a quoted answer, and a clear no when there is none",
   await publish(name, "The oscillate button repeats the envelope");
   const catalog = async () => (await ai("user", "/catalog")).text();
   await expect.poll(catalog, { timeout: 30_000 }).toContain(name);
-
-  // Visitors can look but not ask.
-  await page.goto("/");
-  await expect(question(page)).toBeDisabled();
-  await expect(page.getByText("to ask. Browsing is open to everyone.")).toBeVisible();
 
   await signUp(page);
   await page.goto("/");
@@ -51,5 +58,78 @@ test("a signed-in user gets a quoted answer, and a clear no when there is none",
 
 test("a visitor cannot open an answer", async ({ page }) => {
   await page.goto("/answers/1");
-  await expect(page).toHaveURL("/sign-in");
+  await expect(page).toHaveURL("/sign-in?next=%2Fanswers%2F1");
+});
+
+const press = (page: Page) =>
+  page.getByRole("button", { name: "Ask", exact: true }).filter({ visible: true }).click();
+
+test("a visitor asks three questions, and keeps the fourth while creating an account", async ({
+  page,
+}) => {
+  const name = `Free${randomUUID().slice(0, 8)}`;
+  await publish(name, "The oscillate button repeats the envelope");
+  const catalog = async () => (await ai("user", "/catalog")).text();
+  await expect.poll(catalog, { timeout: 30_000 }).toContain(name);
+
+  await page.goto(openWebUrl);
+  await expect(page.getByText("Ask 3 a day without an account.")).toBeVisible();
+  for (const left of [
+    "You can ask 2 more today without an account.",
+    "You can ask 1 more today without an account.",
+    "That was your last question today without an account.",
+  ]) {
+    await question(page).fill(`Does ${name} oscillate?`);
+    await press(page);
+    await expect(page.getByText(left).filter({ visible: true })).toBeVisible();
+  }
+  await expect(page.getByRole("heading", { name: "Here it is" })).toBeVisible();
+  await page.getByRole("button", { name: "Yes" }).click();
+  await expect(page.getByText("Thanks, saved.")).toBeVisible();
+  const answer = page.url();
+
+  const fourth = `Where is the oscillate button of ${name}?`;
+  await question(page).fill(fourth);
+  await press(page);
+  const alert = page.getByRole("alert").filter({ hasText: "You have asked 3 questions" });
+  await expect(alert).toBeVisible();
+  await expect(question(page)).toHaveValue(fourth);
+
+  const email = `${randomUUID()}@example.com`;
+  await alert.getByRole("link", { name: "Create an account" }).click();
+  await field(page, "Name").fill("Robin");
+  await field(page, "Email").fill(email);
+  await field(page, "Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  const message = await emailTo(email, "Confirm your email");
+  expect(message).not.toContain("oscillate");
+
+  // The link opens in a new tab.
+  const tab = await page.context().newPage();
+  await tab.goto(linkIn(message));
+  await signIn(tab, email);
+  // The answers from before the account still open, and nothing is sent by itself.
+  await expect(tab).toHaveURL(answer);
+  await expect(tab.getByRole("heading", { name: "Here it is" })).toBeVisible();
+  await expect(question(tab)).toHaveValue(fourth);
+  await press(tab);
+  await expect(tab).not.toHaveURL(answer);
+  await expect(tab.getByRole("heading", { name: "Here it is" })).toBeVisible();
+  await expect(tab.getByText("without an account").filter({ visible: true })).toHaveCount(0);
+});
+
+test("a question without a passed check costs nothing", async ({ page }) => {
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.headers()["next-action"]) sent++;
+  });
+  await page.addInitScript("window.turnstileFails = true");
+  await page.goto(openWebUrl);
+  await question(page).fill("Does it oscillate?");
+  await press(page);
+  await expect(page.getByText("We could not check that you are not a bot.")).toBeVisible();
+  await expect(question(page)).toHaveValue("Does it oscillate?");
+  expect(sent).toBe(0);
+  expect((await page.context().cookies()).map(({ name }) => name)).not.toContain("visitor");
 });

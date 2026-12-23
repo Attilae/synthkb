@@ -29,7 +29,7 @@ const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC"
 const states = { open: "Open", accepted: "Accepted", declined: "Declined", fulfilled: "Published" };
 
 async function Requests({ searchParams }: Pick<PageProps<"/review/requests">, "searchParams">) {
-  const user = await requireAdmin();
+  const user = await requireAdmin("/review/requests");
   const { id } = await searchParams;
   const [board, items] = await Promise.all([
     aiGet<RequestBoard>(user, "/requests?limit=100"),

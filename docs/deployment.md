@@ -9,6 +9,7 @@ Only the web app is public. The API and the database are reachable from inside t
 1. **Railway**: an account on the Pro plan. The cheaper plan blocks SMTP, so no email would go out. Allow it to read the GitHub repository. In the workspace's usage settings, set an email alert (for example $20) and a hard limit (for example $40). At the hard limit Railway stops the whole site.
 2. **Resend**: add the domain you send from, choose the Ireland region, and add the DNS records it shows. Leave open and click tracking off: it would rewrite password links. Create an API key that may only send.
 3. **OpenRouter and Voyage**: use new keys for production, so that either one can be replaced alone. Set a credit limit on the OpenRouter key as a second line of defence behind `DAILY_LIMIT_USD`.
+4. **Cloudflare Turnstile**: add a widget in the Cloudflare dashboard, in managed mode, with only the site's own domain as its hostname. The site does not need to use Cloudflare for anything else. Keep the site key and the secret key.
 
 ## First deploy
 
@@ -33,6 +34,8 @@ Only the web app is public. The API and the database are reachable from inside t
    | `VOYAGE_API_KEY` | the production key |
    | `SMTP_URL` | `smtps://resend:YOUR_RESEND_KEY@smtp.resend.com:465` |
    | `EMAIL_FROM` | `Synth KB <hello@your-domain>` |
+   | `TURNSTILE_SITE_KEY` | the site key of the widget |
+   | `TURNSTILE_SECRET_KEY` | its secret key |
 
    The two signing secrets are made by Railway and kept on later deploys.
 
@@ -60,7 +63,9 @@ Only the web app is public. The API and the database are reachable from inside t
 
 ## Check that it works
 
-- [ ] The site opens on https, and `/sign-up` says it is invite-only.
+- [ ] The site opens on https, and `/sign-up` shows a form. Create an account with another address of yours; the email arrives and its link works.
+- [ ] In a private window, ask a question without signing in. This proves the Turnstile keys. If the box is grey, a key is missing. If every question is refused, the widget's hostname or a key is wrong; `railway logs --service web` says why.
+- [ ] Read `/privacy` and correct what is not true for you.
 - [ ] You can sign in as the admin.
 - [ ] Invite another address of yours at `/review/people`. The email arrives, is not marked as spam, and its link works.
 - [ ] Upload a manual, approve it, and see it published. This proves the bucket, the worker and Voyage.
@@ -90,7 +95,8 @@ After changing `.railway/railway.ts`, run `railway config plan` and `railway con
 - **Logs**: `railway logs --service web` (or `api`, `worker`). A version that never becomes healthy logs which settings are missing.
 - **Going back**: choose an older deployment of the service in the dashboard and roll back. This does not undo a migration.
 - **A manual that must go**: withdraw it at `/review`.
-- **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD` in `.railway/railway.ts`.
+- **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD`, or `VISITOR_LIMIT_USD` for people without an account, in `.railway/railway.ts`.
+- **Bots**: remove `TURNSTILE_SITE_KEY` from the web service and redeploy. Visitors then have to sign in to ask. To close sign-up as well, set `OPEN_SIGN_UP` to `"false"`.
 
 ## Backups
 

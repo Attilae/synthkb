@@ -12,6 +12,7 @@ import typer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from synthkb.answers import forget_addresses
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
 from synthkb.extract import ManualPage
@@ -86,7 +87,10 @@ def worker(
         bool, typer.Option("--once", help="Stop when no job is due.")
     ] = False,
 ) -> None:
-    """Publish approved documents, email voters, and extract specs."""
+    """Publish approved documents, email voters, and extract specs.
+
+    Also erases the hashed addresses of visitors after a day.
+    """
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     stopping = False
@@ -102,6 +106,7 @@ def worker(
     with asyncio.Runner() as runner:
         read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
+        forget_addresses(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
         while not stopping:
@@ -114,6 +119,7 @@ def worker(
             if once:
                 return
             if time.monotonic() >= next_fill:
+                forget_addresses(engine)
                 filling = fill_embeddings(engine, embedders)
                 next_fill = time.monotonic() + FILL_SECONDS
             time.sleep(POLL_SECONDS)

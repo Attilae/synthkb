@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { getMigrations } from "better-auth/db/migration";
 import { Client, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { INVITE_HEADER } from "./invite-header";
 import { hashToken } from "./invite-plugin";
+import { HUMAN_HEADER, INVITE_HEADER } from "./sign-up-headers";
 
 const server = process.env.TEST_DATABASE_URL;
 const origin = "http://localhost:3000";
@@ -123,6 +123,35 @@ describe.skipIf(!server)("auth", () => {
     expect(await roleOf(cookie)).toBe("user");
     expect((await post("/sign-out", {}, cookie)).status).toBe(200);
     expect(await roleOf(cookie)).toBeUndefined();
+  });
+
+  it("lets only people sign up without an invitation", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret");
+    const verify = vi.fn(async (_: string, init: RequestInit) => {
+      const { response } = JSON.parse(String(init.body));
+      return Response.json({ success: response === "good", action: "sign-up", hostname: "localhost" });
+    });
+    vi.stubGlobal("fetch", verify);
+    vi.spyOn(console, "warn").mockReturnValue();
+    try {
+      const body = { name: "Test", email: "person@example.com", password };
+      const count = sent.length;
+      for (const headers of [{}, { [HUMAN_HEADER]: "bad" }]) {
+        const response = await post("/sign-up/email", body, "", headers);
+        expect(response.status).toBe(403);
+        expect((await response.json()).code).toBe("NOT_HUMAN");
+      }
+      expect(sent).toHaveLength(count);
+      const response = await post("/sign-up/email", body, "", { [HUMAN_HEADER]: "good" });
+      expect(response.status).toBe(200);
+      expect(sent).toHaveLength(count + 1);
+    } finally {
+      vi.stubEnv("TURNSTILE_SITE_KEY", "");
+      vi.stubEnv("TURNSTILE_SECRET_KEY", "");
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
   });
 
   describe("invitations", () => {

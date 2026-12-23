@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds. Signed-in users can ask questions on the home page and on item pages.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds. People can ask questions on the home page and on item pages: three a day without an account, 30 with one.
 
 ## Commands
 
@@ -142,7 +142,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 ### Answers
 
-`POST /answers` (`answers.py`, any signed-in user) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
+`POST /answers` (`answers.py`, users and visitors) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
 
 - The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question, with the same unit (`UNITS`). A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
 - Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
@@ -151,6 +151,9 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `names.py` recognises item names. A misspelled one only counts when no name in the question is spelled right; then the search uses the right spelling, all manuals are searched as well, and the model is told it is a guess. Digits must match, so mk3 is never taken for mk4. `closeItems` in `web/lib/catalog.ts` does the same for the home page.
 - "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
 - `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count, up to 60 attempts. The web app repeats the number in `lib/answers.ts`.
+- Visitors without an account send a token with the role `visitor`. Only `CurrentAsker` accepts it, on the three routes for answers. Never add it to `User.role`: that would open every other route. `test_a_visitor_token_opens_nothing_else` tries them all.
+- A visitor gets 3 questions and 6 attempts in 24 hours, and one network address 10 attempts (`visitor_limit`, `visitor_busy`). All visitors share `VISITOR_LIMIT_USD` inside `DAILY_LIMIT_USD`, so they cannot use up the answers of accounts.
+- `answers.visitor_address` is a keyed hash. The worker erases it after a day (`forget_addresses`).
 - When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
 - `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
 - `spending.py` limits what models may cost in any 24 hours for all users together (`DAILY_LIMIT_USD`, default 1). `reserve` saves the expected cost before a call and `settle` corrects it, so every new paid call needs both. At the limit, questions get 503 `spending_limit` and spec extraction waits. `/extract-specs` and embeddings are not counted.
@@ -182,6 +185,10 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Email goes out over plain SMTP: `lib/email.ts` for accounts and `ai/src/synthkb/mail.py` for voters, both with `SMTP_URL` and `EMAIL_FROM`. Without them, development uses Mailpit and production fails to send. The worker needs `WEB_URL` too, and sends nothing if one is missing.
 - Sign-up needs an invitation unless `OPEN_SIGN_UP=true`. `lib/invite-plugin.ts` holds the rules and table, `lib/invites.ts` what `/review/people` does. A valid token proves the address, so those accounts start confirmed. Only the token's hash is stored.
+- `lib/turnstile.ts` checks visitors' questions and open sign-ups with Cloudflare Turnstile, and refuses when in doubt. Without both keys the question box asks visitors to sign in, and sign-up has no such check. `web/e2e/turnstile.mjs` stands in for Cloudflare.
+- `lib/asker.ts` knows who is asking: the account, or the signed `visitor` cookie. Answers stay with the visitor after signing in, because moving them would reset the count, so read them through `fetchAnswer`. Use `AskBox`, not `AskForm`, on pages.
+- `lib/next-path.ts` lists the pages people may return to after signing in; add new ones there. `lib/return-to.ts` keeps the page and the question in the browser. Never put a question in a link or an email.
+- `/privacy` says what is saved. Change it together with what is saved.
 - `web/e2e` runs invite-only, with a second server on port 3101 for open sign-up.
 - People must confirm their address before they can sign in, and signing in sends a new link. Sign-up and password reset give the same answer whether or not an account exists; keep it that way. Never put a name from the sign-up form in an email.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.

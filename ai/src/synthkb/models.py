@@ -49,6 +49,7 @@ class DocumentStatus(StrEnum):
 
 class ExpenseKind(StrEnum):
     ANSWER = "answer"
+    VISITOR_ANSWER = "visitor_answer"
     SPECS = "specs"
     DETAILS = "details"
 
@@ -354,6 +355,9 @@ class Answer(Record, Base):
     cost: Mapped[float | None]
     latency_ms: Mapped[int | None]
     helpful: Mapped[bool | None]
+    # Keyed hash of the network address, only for visitors without an account. The
+    # worker erases it after a day; see forget_addresses() in answers.py.
+    visitor_address: Mapped[str | None]
 
     __table_args__ = (
         CheckConstraint(
@@ -361,6 +365,12 @@ class Answer(Record, Base):
         ),
         # For counting someone's questions of the last day.
         Index("ix_answers_user_id_created_at", "user_id", "created_at"),
+        Index(
+            "ix_answers_visitor_address_created_at",
+            "visitor_address",
+            "created_at",
+            postgresql_where=text("visitor_address IS NOT NULL"),
+        ),
     )
 
 

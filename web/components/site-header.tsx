@@ -56,8 +56,14 @@ async function Account() {
   if (!user) {
     return (
       <>
-        <NavLink href="/sign-in">Sign in</NavLink>
-        {signUpIsOpen() && <NavLink href="/sign-up">Create account</NavLink>}
+        <NavLink href="/sign-in" comeBack>
+          Sign in
+        </NavLink>
+        {signUpIsOpen() && (
+          <NavLink href="/sign-up" comeBack>
+            Create account
+          </NavLink>
+        )}
       </>
     );
   }

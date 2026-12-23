@@ -10,11 +10,36 @@ process.env.AUTH_TOKEN_SECRET = authTokenSecret;
 
 export const password = "correct horse battery";
 
+/**
+ * Instead of Cloudflare's script. `window.turnstileFails` makes the check fail, as it
+ * would for a bot.
+ */
+const turnstile = `
+  window.turnstile = {
+    render(box, options) {
+      setTimeout(() => {
+        if (window.turnstileFails) return options["error-callback"]("300010");
+        const { sitekey, action } = options;
+        const hostname = location.hostname;
+        options.callback(btoa(JSON.stringify({ sitekey, action, hostname, id: Math.random() })));
+      });
+      return "widget";
+    },
+    remove() {},
+  };`;
+
 /** Sign-ups are limited per address, so each test comes from its own. */
 export const test = base.extend({
   extraHTTPHeaders: async ({}, provide) => {
     const byte = () => 1 + Math.floor(Math.random() * 254);
     await provide({ "X-Forwarded-For": `10.${byte()}.${byte()}.${byte()}` });
+  },
+  // Nothing here may reach Cloudflare.
+  context: async ({ context }, provide) => {
+    await context.route("https://challenges.cloudflare.com/**", (route) =>
+      route.fulfill({ contentType: "text/javascript", body: turnstile }),
+    );
+    await provide(context);
   },
 });
 export { expect };

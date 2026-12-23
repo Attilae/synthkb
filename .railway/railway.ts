@@ -46,6 +46,8 @@ export default defineRailway(({ shared }) => {
     OPENROUTER_API_KEY: shared.OPENROUTER_API_KEY,
     VOYAGE_API_KEY: shared.VOYAGE_API_KEY,
     DAILY_LIMIT_USD: "1",
+    // The part of it that visitors without an account may use.
+    VISITOR_LIMIT_USD: "0.25",
   };
 
   // No public address: only the web app calls it, over the private network.
@@ -98,6 +100,10 @@ export default defineRailway(({ shared }) => {
       AI_SERVICE_URL: `http://${api.env.RAILWAY_PRIVATE_DOMAIN}:8000`,
       SMTP_URL: shared.SMTP_URL,
       EMAIL_FROM: shared.EMAIL_FROM,
+      OPEN_SIGN_UP: "true",
+      // Without these, visitors must sign in to ask, and sign-up has no check for bots.
+      TURNSTILE_SITE_KEY: shared.TURNSTILE_SITE_KEY,
+      TURNSTILE_SECRET_KEY: shared.TURNSTILE_SECRET_KEY,
     },
   });
 

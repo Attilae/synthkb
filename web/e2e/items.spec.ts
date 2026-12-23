@@ -91,7 +91,7 @@ test("visitors get a clear answer for missing items and no access to the checks"
   await page.goto("/?q=nothingiscalledthis");
   await expect(page.getByText("Nothing matches.")).toBeVisible();
   await page.goto("/review/specs");
-  await expect(page).toHaveURL("/sign-in");
+  await expect(page).toHaveURL("/sign-in?next=%2Freview%2Fspecs");
 });
 
 test("an admin adds other names, and misspellings get a suggestion", async ({ page }) => {

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
+import { signInPath } from "@/lib/next-path";
 import { type ManualRequest, requestTitle, voteCount } from "@/lib/requests";
 import { vote } from "./actions";
 
@@ -22,7 +23,7 @@ export function VoteButton({ request, signedIn }: { request: ManualRequest; sign
   const label = `Vote for ${requestTitle(request)}, ${voteCount(votes)}`;
   if (!signedIn) {
     return (
-      <Link href="/sign-in" aria-label={`Sign in to vote for ${requestTitle(request)}, ${voteCount(votes)}`} className={box}>
+      <Link href={signInPath("/requests")} aria-label={`Sign in to vote for ${requestTitle(request)}, ${voteCount(votes)}`} className={box}>
         {content}
       </Link>
     );

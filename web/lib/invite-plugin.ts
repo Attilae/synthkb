@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { INVITE_HEADER } from "./invite-header";
+import { HUMAN_HEADER, INVITE_HEADER } from "./sign-up-headers";
+import { isHuman, turnstileKeys } from "./turnstile";
 
 // Loaded by the Better Auth CLI through lib/auth.ts, so no "server-only" or "@/".
 
@@ -48,11 +49,20 @@ export const invites = () =>
           handler: createAuthMiddleware(async (ctx) => {
             const token = ctx.headers?.get(INVITE_HEADER);
             if (!token) {
-              if (signUpIsOpen()) return;
-              throw new APIError("FORBIDDEN", {
-                code: "INVITE_REQUIRED",
-                message: "You need an invitation to create an account.",
-              });
+              if (!signUpIsOpen()) {
+                throw new APIError("FORBIDDEN", {
+                  code: "INVITE_REQUIRED",
+                  message: "You need an invitation to create an account.",
+                });
+              }
+              // Every sign-up sends an email, so bots must not get this far.
+              if (turnstileKeys() && !(await isHuman(ctx.headers?.get(HUMAN_HEADER), "sign-up"))) {
+                throw new APIError("FORBIDDEN", {
+                  code: "NOT_HUMAN",
+                  message: "We could not check that you are not a bot. Try again.",
+                });
+              }
+              return;
             }
             const invite = await ctx.context.adapter.findOne<Invite>({
               model: "invite",

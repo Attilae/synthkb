@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { auth } from "./auth";
+import { signInPath } from "./next-path";
 import { toRole, type Role } from "./roles";
 
 export type CurrentUser = { id: string; name: string; email: string; role: Role };
@@ -20,12 +21,13 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   return { id, name, email, role: toRole(role) };
 });
 
-export async function requireUser(): Promise<CurrentUser> {
-  return (await getCurrentUser()) ?? redirect("/sign-in");
+/** Sends visitors to sign in, and then back to this page. */
+export async function requireUser(page: string): Promise<CurrentUser> {
+  return (await getCurrentUser()) ?? redirect(signInPath(page));
 }
 
-export async function requireAdmin(): Promise<CurrentUser> {
-  const user = await requireUser();
+export async function requireAdmin(page = "/review"): Promise<CurrentUser> {
+  const user = await requireUser(page);
   if (user.role !== "admin") notFound();
   return user;
 }
