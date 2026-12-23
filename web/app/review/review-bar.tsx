@@ -44,7 +44,7 @@ export async function ReviewBar({
     { key: "people", href: "/review/people", label: "People" },
   ];
   return (
-    <div className="bg-foreground text-background">
+    <div className="bg-foreground text-background [--focus-ring:var(--color-panel)]">
       <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-6 py-4">
         <h1 className="heading text-3xl">{titles[current as keyof typeof titles] ?? "Review uploads"}</h1>
         <nav aria-label="Status" className="flex flex-wrap gap-2">
@@ -53,14 +53,14 @@ export async function ReviewBar({
               key={key}
               href={href}
               aria-current={key === current ? "page" : undefined}
-              className="inline-flex min-h-11 items-center rounded-md border-[1.5px] border-[#8b8f96] px-4 text-[15px] font-semibold aria-[current=page]:border-panel aria-[current=page]:bg-panel aria-[current=page]:text-foreground"
+              className="inline-flex min-h-11 items-center rounded-md border-[1.5px] border-control-dark px-4 text-label font-semibold aria-[current=page]:border-panel aria-[current=page]:bg-panel aria-[current=page]:text-foreground"
             >
               {label}
             </Link>
           ))}
         </nav>
         {spending && (
-          <p className="w-full text-[15px]">
+          <p className="w-full text-label">
             AI costs in the last 24 hours: ${spending.spent.toFixed(2)} of $
             {spending.limit.toFixed(2)}
             {spending.spent > spending.limit * 0.8 && ". Answers stop at the limit."}

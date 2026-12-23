@@ -29,7 +29,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
       <Suspense fallback={<div className="min-h-72 grow" />}>
         <Catalog searchParams={searchParams} />
       </Suspense>
-      <section className="mt-auto bg-[#f3f3f2]">
+      <section className="mt-auto bg-surface">
         <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-5 px-6 py-8">
           <div>
             <h2 className="heading text-2xl">Have a manual we don&apos;t?</h2>
@@ -154,11 +154,11 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                     className="group flex min-h-24 items-center justify-between gap-4 py-3"
                   >
                     <span className="min-w-0">
-                      <span className="block text-[15px] wrap-anywhere">{item.maker}</span>
+                      <span className="block text-label wrap-anywhere">{item.maker}</span>
                       <span className="block text-xl font-bold wrap-anywhere group-hover:underline">
                         {item.name}
                       </span>
-                      <span className="block text-[15px] text-muted">
+                      <span className="block text-label text-muted">
                         {itemKinds[item.kind]}
                         {item.hp !== null && `, ${item.hp} HP`}
                       </span>

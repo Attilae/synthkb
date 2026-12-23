@@ -120,12 +120,12 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
               </SpecTable>
             )}
           </div>
-          <p className="mt-6 text-[15px] text-muted">
+          <p className="mt-6 text-label text-muted">
             Pages are counted from the start of the PDF, so the printed number can differ.
           </p>
         </div>
       )}
-      <section aria-labelledby="manuals" className="mt-auto bg-[#f3f3f2]">
+      <section aria-labelledby="manuals" className="mt-auto bg-surface">
         <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-start justify-between gap-6 px-6 py-8">
           <div className="min-w-0">
             <h2 id="manuals" className="heading text-2xl">
@@ -182,7 +182,7 @@ function SpecTable({
       <h2 className="heading text-2xl">{title}</h2>
       <table className="mt-3 w-full text-left">
         <thead>
-          <tr className="border-b-2 text-[15px] *:py-2.5 *:pr-4 *:font-semibold">
+          <tr className="border-b-2 text-label *:py-2.5 *:pr-4 *:font-semibold">
             <th scope="col" className="w-1/2">
               {first}
             </th>

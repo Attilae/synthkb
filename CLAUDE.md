@@ -192,6 +192,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.
 - People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
 - The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.
+- On yellow, use `strongInputClass`: the grey field border is too faint there. On black, set `--focus-ring` to a colour that shows, as the review bar does.
+- `app/not-found.tsx` is sent with every page, so keep client components out of it. `app/global-error.tsx` replaces the layout, so it loads its own font and styles.
 
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.
 - Tailwind v4 runs through the `@tailwindcss/turbopack` loader rule in `next.config.ts`, not PostCSS. Theme tokens live in `app/globals.css` (`@theme inline`); there is no Tailwind config file.

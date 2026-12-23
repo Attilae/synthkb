@@ -6,7 +6,7 @@ import { type ManualRequest, requestTitle, voteCount } from "@/lib/requests";
 import { vote } from "./actions";
 
 const box =
-  "flex min-h-14 w-20 shrink-0 flex-col items-center justify-center rounded-md border-2 border-foreground text-[15px] leading-tight font-semibold";
+  "flex min-h-14 w-20 shrink-0 flex-col items-center justify-center rounded-md border-2 border-foreground text-label leading-tight font-semibold";
 
 export function VoteButton({ request, signedIn }: { request: ManualRequest; signedIn: boolean }) {
   const [error, action, pending] = useActionState(vote, "");

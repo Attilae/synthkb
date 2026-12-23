@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useActionState, useId } from "react";
 import { ask } from "@/app/answers/actions";
 import { MAX_QUESTION } from "@/lib/answers";
-import { buttonClass, errorClass, inputClass } from "./styles";
+import { buttonClass, errorClass, strongInputClass } from "./styles";
 
 type Props = {
   label: string;
@@ -21,7 +21,7 @@ export function AskForm({ label, signedIn, itemId, question, placeholder }: Prop
   const id = useId();
   return (
     <form action={action}>
-      <label htmlFor={id} className="text-[15px] font-semibold">
+      <label htmlFor={id} className="text-label font-semibold">
         {label}
       </label>
       <div className="mt-1.5 flex flex-col gap-3 sm:flex-row">
@@ -39,7 +39,7 @@ export function AskForm({ label, signedIn, itemId, question, placeholder }: Prop
           key={state.question}
           defaultValue={state.question ?? question}
           disabled={!signedIn}
-          className={`${inputClass} min-h-14 border-2 border-foreground text-lg disabled:opacity-60`}
+          className={`${strongInputClass} min-h-14 text-lg disabled:opacity-60`}
         />
         {itemId !== undefined && <input type="hidden" name="item_id" value={itemId} />}
         <button
