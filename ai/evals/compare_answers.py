@@ -132,15 +132,15 @@ def main() -> None:
         def answer(job, write=write):
             row, sources, guess = job
             start = time.monotonic()
-            try:
-                written = write_answer(row["question"], sources, write, guess)
+            # Every model gets the same sources, so they were found before.
+            written = write_answer(row["question"], lambda: (sources, []), write, guess)
+            if isinstance(written.error, Unsupported):
+                problem = f"failed the checks: {written.error}"
+            elif written.error is not None:
+                problem = f"error: {written.error!r}"
+            else:
                 problem = judge(row, written, documents.get(row.get("manual")))
-                cost = written.cost
-            except Unsupported as exc:
-                problem, cost = f"failed the checks: {exc}", 0
-            except Exception as exc:
-                problem, cost = f"error: {exc!r}", 0
-            return row, problem, time.monotonic() - start, cost
+            return row, problem, time.monotonic() - start, written.cost or 0
 
         with ThreadPoolExecutor(8) as pool:
             results = list(pool.map(answer, found * args.runs))

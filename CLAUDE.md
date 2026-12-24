@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds. People can ask questions on the home page and on item pages: three a day without an account, 30 with one.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds by a LlamaIndex workflow. People can ask questions on the home page and on item pages: three a day without an account, 30 with one.
 
 ## Commands
 
@@ -144,6 +144,10 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 `POST /answers` (`answers.py`, users and visitors) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
 
+- `AnswerWorkflow` in `answers.py` is a LlamaIndex workflow: find, write, verify, and back to write once if the draft is refused. Only an error while finding sources is raised; `Written` carries every other result, with its cost.
+- `retrieval.py` wraps search as a LlamaIndex retriever and reranking as a node postprocessor. Don't use LlamaIndex's own Postgres store: it needs SQLAlchemy below 2.1 and its own table, and would not go through `published_chunks()`.
+- `chat_model` in `openrouter.py` is LlamaIndex's client for OpenRouter. Keep `max_retries=0`: the default repeats failed calls three times, which nobody reserved. `test_the_request_is_private_strict_and_names_every_model` compares the whole request, so new defaults of LlamaIndex show up there.
+- Only answers use LlamaIndex. Specs and details call OpenRouter with httpx, and share `routing` and `response_format` with it.
 - The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question, with the same unit (`UNITS`). A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
 - Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
 - Real quotes can still be used to argue "no" from silence, which `check` cannot see. So the model must first classify its `evidence`, and only `stated` becomes an answer.

@@ -177,7 +177,10 @@ def main() -> None:
                 record("hybrid", pages, hybrid)
 
                 # Keyword search sees the item's name too, so this is fair.
-                texts = [rerank_text(row) for row in rows]
+                texts = [
+                    rerank_text(f"{row.item.maker} {row.item.name}", row.text)
+                    for row in rows
+                ]
                 for model in RERANKERS:
                     start = time.monotonic()
                     order, used = voyage_rerank(client, key, model, question, texts)
