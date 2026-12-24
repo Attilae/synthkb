@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AuthForm, AuthPage } from "@/components/auth-form";
-import { linkClass } from "@/components/styles";
+import { tapLinkClass } from "@/components/styles";
 
 export const metadata: Metadata = {
   title: "Choose a new password | Synth KB",
@@ -25,7 +25,7 @@ async function Reset({ searchParams }: Pick<PageProps<"/reset-password">, "searc
   return (
     <AuthPage title="This link does not work">
       <p>It has expired or was already used.</p>
-      <Link href="/forgot-password" className={linkClass}>
+      <Link href="/forgot-password" className={tapLinkClass}>
         Get a new link
       </Link>
     </AuthPage>

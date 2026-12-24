@@ -42,6 +42,10 @@
     outline: 3px solid var(--focus-ring, var(--color-action));
     outline-offset: 3px;
   }
+  /* No single word left on the last line. */
+  p {
+    text-wrap: pretty;
+  }
   button:not(:disabled) {
     cursor: pointer;
   }

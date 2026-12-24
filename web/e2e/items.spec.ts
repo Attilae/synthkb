@@ -15,6 +15,12 @@ async function find(page: Page, name: string) {
   await expect(page).toHaveURL(new RegExp(`q=${name}`));
 }
 
+/** The head of a page as a chat app reads it for a link preview, or as a search engine. */
+async function preview(url: string, agent = "Slackbot-LinkExpanding 1.0") {
+  const response = await fetch(url, { headers: { "User-Agent": agent } });
+  return (await response.text()).split("</head>")[0];
+}
+
 const row = (page: Page, name: string) => page.getByRole("row", { name });
 
 test("specs are public once an admin has checked them", async ({ page, browser }) => {
@@ -32,6 +38,9 @@ test("specs are public once an admin has checked them", async ({ page, browser }
   await expect(visitor.getByText("20 HP")).toHaveCount(0);
   await expect(visitor.getByRole("link", { name: "Check the specs" })).toHaveCount(0);
   const itemUrl = visitor.url();
+  const plain = await preview(itemUrl);
+  expect(plain).toContain(`E2E ${name}, a Eurorack module. Ask its manual`);
+  expect(plain).not.toContain("20 HP");
 
   await makeAdmin(await signUp(page));
   await page.goto(itemUrl);
@@ -63,6 +72,17 @@ test("specs are public once an admin has checked them", async ({ page, browser }
     "href",
     "https://example.com/manual.pdf#page=1",
   );
+  await expect(visitor.getByText("22\u00a0HP wide")).toBeVisible();
+  const shared = await preview(itemUrl);
+  expect(shared).toContain(`<meta property="og:title" content="E2E ${name}"`);
+  expect(shared).toContain(`E2E ${name}, a Eurorack module, 22 HP wide, 24.5 mm deep`);
+  const canonical = `<link rel="canonical" href="${itemUrl}"`;
+  expect(shared).toContain(canonical);
+  expect(await preview(itemUrl, "Googlebot/2.1")).toContain(canonical);
+  expect(shared).toContain(`<meta property="og:image" content="${itemUrl}/picture"`);
+  const picture = await visitor.request.get(`${itemUrl}/picture`);
+  expect(picture.headers()["content-type"]).toBe("image/png");
+  expect((await visitor.request.get("/items/999999999/picture")).status()).toBe(404);
   await find(visitor, name);
   await expect(visitor.getByRole("listitem").filter({ hasText: name })).toContainText("22 HP");
   await visitor.context().close();
@@ -92,6 +112,28 @@ test("visitors get a clear answer for missing items and no access to the checks"
   await expect(page.getByText("Nothing matches.")).toBeVisible();
   await page.goto("/review/specs");
   await expect(page).toHaveURL("/sign-in?next=%2Freview%2Fspecs");
+});
+
+test("search engines find the public pages only", async ({ request, baseURL }) => {
+  const id = await publish(`Panel${randomUUID().slice(0, 8)}`, "Some text");
+  const newest = async () => {
+    const [row] = (await query("SELECT item_id FROM documents WHERE id = $1", [id])).rows;
+    return (await (await request.get("/sitemap.xml")).text()).includes(
+      `<loc>${baseURL}/items/${row.item_id}</loc>`,
+    );
+  };
+  await expect.poll(newest, { timeout: 30_000 }).toBe(true);
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  expect(sitemap).toContain(`<loc>${baseURL}/requests</loc>`);
+  expect(sitemap).not.toMatch(/review|answers|upload|sign-/);
+
+  const home = await preview(`${baseURL}/`);
+  expect(home).toContain(`<meta property="og:image" content="${baseURL}/picture"`);
+  expect((await request.get("/picture")).headers()["content-type"]).toBe("image/png");
+
+  const robots = await (await request.get("/robots.txt")).text();
+  expect(robots).toContain("Disallow: /answers/");
+  expect(robots).toContain(`Sitemap: ${baseURL}/sitemap.xml`);
 });
 
 test("an admin adds other names, and misspellings get a suggestion", async ({ page }) => {

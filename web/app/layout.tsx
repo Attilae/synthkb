@@ -6,6 +6,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Synth KB",
   description: "A reviewed knowledge base for synthesizers and Eurorack modules.",
+  // The title and description of each page are added to these.
+  openGraph: { siteName: "Synth KB", type: "website" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

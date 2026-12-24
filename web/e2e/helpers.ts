@@ -75,7 +75,7 @@ export async function query(sql: string, values: unknown[]) {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {
-    await client.query(sql, values);
+    return await client.query(sql, values);
   } finally {
     await client.end();
   }

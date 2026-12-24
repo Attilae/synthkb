@@ -22,7 +22,9 @@ ARG RAILWAY_GIT_COMMIT_SHA
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NEXT_DEPLOYMENT_ID=$RAILWAY_GIT_COMMIT_SHA
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
-COPY --from=build /app/public ./public
+# There is no public folder. Copy it here too if one is added.
+# The fonts for the pictures of shared links, read when the server runs.
+COPY assets ./assets
 COPY package.json next.config.ts tsconfig.json ./
 # For `auth migrate` and `auth create-admin`, which load lib/auth.ts.
 COPY lib ./lib

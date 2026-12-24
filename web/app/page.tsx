@@ -1,16 +1,40 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
 import { Faceplate } from "@/components/faceplate";
-import { buttonClass, fieldClass, inputClass, linkClass, outlineButtonClass } from "@/components/styles";
+import { buttonClass, fieldClass, inputClass, outlineButtonClass, tapLinkClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { type CatalogItem, closeItems, filterItems } from "@/lib/catalog";
+import { shareImage } from "@/lib/share-picture";
+import { siteUrl } from "@/lib/site-url";
 import { itemKinds, itemTitle } from "@/lib/uploads";
 
-export const metadata: Metadata = { title: "Synth KB: synth and Eurorack manuals" };
+export async function generateMetadata(): Promise<Metadata> {
+  // The address of the site is only known when the server runs.
+  await connection();
+  const title = "Synth KB: synth and Eurorack manuals";
+  const description =
+    "Ask about synths and Eurorack modules. Answers come only from the makers' manuals, with the page they are on.";
+  const url = siteUrl("/");
+  return {
+    title,
+    description,
+    // Searches and filters are this page too.
+    alternates: { canonical: url },
+    openGraph: {
+      siteName: "Synth KB",
+      type: "website",
+      title,
+      description,
+      url,
+      images: shareImage("/picture", "Synth KB: ask the manual"),
+    },
+  };
+}
 
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
@@ -116,12 +140,12 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                   ? "Nothing matches. Try fewer words or another kind."
                   : `${found.length} ${found.length === 1 ? "item" : "items"}`}
               {filtered && (
-                <Link href="/" className={linkClass}>
+                <Link href="/" className={tapLinkClass}>
                   Show all
                 </Link>
               )}
               {found.length === 0 && (
-                <Link href="/requests" className={linkClass}>
+                <Link href="/requests" className={tapLinkClass}>
                   Request a manual
                 </Link>
               )}
@@ -132,7 +156,7 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                 {close.map((item, index) => (
                   <span key={item.id}>
                     {index > 0 && " or "}
-                    <Link href={`/items/${item.id}`} className={`${linkClass} font-semibold`}>
+                    <Link href={`/items/${item.id}`} className={`${tapLinkClass} font-semibold`}>
                       {itemTitle(item)}
                     </Link>
                   </span>

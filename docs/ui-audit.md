@@ -8,7 +8,27 @@ The technical audit follows Impeccable's `audit` command. The visual review uses
 
 **Not checked:** a real phone, a screen reader, Safari or Firefox, and the PDF viewer (headless Chromium shows it blank).
 
-## Score: 14/20 (good)
+## Result after all six phases: 18/20
+
+Measured again on December 24, 2026, on `feat/search-engines`, in the same way and with the same sample items.
+
+| Area | Before | After | What was measured |
+|---|---|---|---|
+| Accessibility | 3/4 | 3/4 | On 23 pages at 390 px: all text at 5.95:1 or better, field borders above 3:1, every field labelled, and a visible focus ring on everything Tab reaches. Not 4, because nobody has tried a screen reader |
+| Performance | 2/4 | 4/4 | Layout shift at most 0.003 in 56 loads. 159 to 164 KB of JavaScript per page |
+| Theming | 3/4 | 3/4 | All colours are tokens. Not 4, because the site is light only, on purpose |
+| Responsive | 3/4 | 4/4 | No sideways scrolling at 320, 390 or 1280 px, or with text at 200% |
+| Implementation integrity | 3/4 | 4/4 | Impeccable's detector finds nothing in the source or on the pages it checked |
+
+All 14 findings below are fixed. The second audit found two more problems, also fixed: Google got the canonical address in the body, where it does not count, and on a 320 px phone a wide module broke the name in the middle of a word.
+
+**What is left**
+
+- Try the site on a real iPhone and Android phone, in Safari and Firefox, and with a screen reader.
+
+Two P3 points from this second audit were fixed afterwards: links on a line of their own can be tapped 44 px high on touch screens, and links to the home page, the requests and the items show a picture.
+
+## Score before: 14/20 (good)
 
 | Area | Score | Main finding |
 |---|---|---|
@@ -204,6 +224,8 @@ Findings 7, 8, 9.
 ### Phase 6: sharing and finishing (small)
 
 Findings 11, 12.
+
+**Built on `feat/search-engines`, December 24, 2026.** `robots.txt`, the sitemap and the addresses in item pages are made per request, because the address of the site is not known in the build. If the catalog is down, the sitemap answers with an error instead of an empty list.
 
 1. Item pages: a description from the item's maker, name, kind and checked specs, plus Open Graph tags and a canonical address. Never use unchecked drafts.
 2. Add `robots.ts` and `sitemap.ts` from the public catalog. Leave out `/review`, `/answers`, `/upload` and the account pages.

@@ -44,6 +44,11 @@ done
 page=$(curl --fail --silent "$web/sign-up")
 grep -q "invite-only" <<<"$page"
 curl --fail --silent --head "$web/" | grep -qi "x-frame-options: SAMEORIGIN"
+[ "$(curl --fail --silent --output /dev/null --write-out '%{content_type}' "$web/picture")" = image/png ]
+# Pictures of items are drawn on request, which needs the fonts.
+"${compose[@]}" exec -T web test -f assets/archivo-heading.ttf
+grep -q "$web/picture" <<<"$(curl --fail --silent -A Slackbot "$web/")"
+echo "links have a picture"
 echo "pages render, the catalog answers, and sign-up needs an invitation"
 
 # Sign-in attempts are limited per visitor, not for everyone together.

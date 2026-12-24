@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AuthForm, AuthPage } from "@/components/auth-form";
-import { linkClass } from "@/components/styles";
+import { tapLinkClass } from "@/components/styles";
 import { signUpIsOpen } from "@/lib/invite-plugin";
 import { invitedEmail } from "@/lib/invites";
 import { turnstileKeys } from "@/lib/turnstile";
@@ -49,7 +49,7 @@ async function SignUp({ searchParams }: Pick<PageProps<"/sign-up">, "searchParam
 
 function SignIn() {
   return (
-    <Link href="/sign-in" className={linkClass}>
+    <Link href="/sign-in" className={tapLinkClass}>
       Sign in
     </Link>
   );

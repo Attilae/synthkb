@@ -7,7 +7,7 @@ import { authClient } from "@/lib/auth-client";
 import { nextPath } from "@/lib/next-path";
 import { remember, takePath } from "@/lib/return-to";
 import { HUMAN_HEADER, INVITE_HEADER } from "@/lib/sign-up-headers";
-import { buttonClass, fieldClass, inputClass, linkClass } from "./styles";
+import { buttonClass, fieldClass, inputClass, tapLinkClass } from "./styles";
 import { useHuman } from "./use-human";
 
 type Mode = "sign-in" | "sign-up" | "forgot" | "reset";
@@ -133,7 +133,7 @@ export function AuthForm({
             {mode === "sign-up" && " Signing in sends you a new link."}
           </p>
         </div>
-        <Link href="/sign-in" className={linkClass}>
+        <Link href="/sign-in" className={tapLinkClass}>
           Go to sign in
         </Link>
       </AuthPage>
@@ -190,18 +190,18 @@ export function AuthForm({
         </button>
       </form>
       {mode === "sign-up" && (
-        <Link href="/privacy" className={linkClass}>
+        <Link href="/privacy" className={tapLinkClass}>
           What we save about you
         </Link>
       )}
       {mode === "sign-in" && (
-        <Link href="/forgot-password" className={linkClass}>
+        <Link href="/forgot-password" className={tapLinkClass}>
           Forgot your password?
         </Link>
       )}
       <p className="text-muted">
         {mode === "sign-in" ? "New here? " : "Already have an account? "}
-        <Link href={mode === "sign-in" ? "/sign-up" : "/sign-in"} className="underline">
+        <Link href={mode === "sign-in" ? "/sign-up" : "/sign-in"} className="underline pointer-coarse:py-3.5">
           {mode === "sign-in" ? "Create account" : "Sign in"}
         </Link>
       </p>
