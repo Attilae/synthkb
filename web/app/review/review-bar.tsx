@@ -11,7 +11,12 @@ export const reviewTabs: [SubmissionStatus, string][] = [
   ["rejected", "Rejected"],
 ];
 
-const titles = { specs: "Check specs", requests: "Review requests", people: "Invite people" };
+const titles = {
+  specs: "Check specs",
+  requests: "Review requests",
+  people: "Invite people",
+  usage: "Costs and usage",
+};
 
 /** The title and tabs of the review pages, with how much is left to do. */
 export async function ReviewBar({
@@ -42,6 +47,7 @@ export async function ReviewBar({
       label: `Requests${count(requests?.active.filter(({ status }) => status === "open"))}`,
     },
     { key: "people", href: "/review/people", label: "People" },
+    { key: "usage", href: "/review/usage", label: "Usage" },
   ];
   return (
     <div className="bg-foreground text-background [--focus-ring:var(--color-panel)]">
@@ -59,7 +65,7 @@ export async function ReviewBar({
             </Link>
           ))}
         </nav>
-        {spending && (
+        {spending && current !== "usage" && (
           <p className="w-full text-label">
             AI costs in the last 24 hours: ${spending.spent.toFixed(2)} of $
             {spending.limit.toFixed(2)}

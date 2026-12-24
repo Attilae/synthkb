@@ -161,6 +161,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
 - `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
 - `spending.py` limits what models may cost in any 24 hours for all users together (`DAILY_LIMIT_USD`, default 1). `reserve` saves the expected cost before a call and `settle` corrects it, so every new paid call needs both. At the limit, questions get 503 `spending_limit` and spec extraction waits. `/extract-specs` and embeddings are not counted.
+- `usage.py` adds up `expenses` and `answers` for `/review/usage`, and `web/lib/usage.ts` mirrors its response. It returns totals only: never question texts or who asked. Days are in UTC. A new `ExpenseKind` needs a name and a colour in `app/review/usage/page.tsx`.
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
