@@ -21,6 +21,7 @@ from synthkb.request_routes import router as requests_router
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
 from synthkb.spending import router as spending_router
+from synthkb.usage import router as usage_router
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ def create_app(
     app.include_router(requests_router)
     app.include_router(search_router)
     app.include_router(spending_router)
+    app.include_router(usage_router)
 
     @app.get("/health")
     def health() -> str:

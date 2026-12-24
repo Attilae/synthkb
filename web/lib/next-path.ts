@@ -1,4 +1,4 @@
-const pages = /^\/(items\/\d{1,15}|answers\/\d{1,15}|requests|upload|review(\/(specs|requests|people))?)?$/;
+const pages = /^\/(items\/\d{1,15}|answers\/\d{1,15}|requests|upload|review(\/(specs|requests|people|usage))?)?$/;
 
 /**
  * A page of this site to return to after signing in, or nothing. A list of our own
