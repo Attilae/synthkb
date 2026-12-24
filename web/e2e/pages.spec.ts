@@ -57,3 +57,20 @@ test("an unknown address stays light in dark mode and leads on", async ({ page }
   await page.getByRole("link", { name: "Browse manuals" }).click();
   await expect(page).toHaveURL("/");
 });
+
+test.describe("on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("links on a line of their own are easy to tap", async ({ page }) => {
+    for (const [path, names] of [
+      ["/sign-in", ["Forgot your password?", "Create account"]],
+      ["/?q=nothingiscalledthis", ["Show all", "Request a manual"]],
+    ] as const) {
+      await page.goto(path);
+      for (const name of names) {
+        const link = page.getByRole("main").getByRole("link", { name }).filter({ visible: true });
+        expect((await link.boundingBox())!.height, name).toBeGreaterThanOrEqual(44);
+      }
+    }
+  });
+});

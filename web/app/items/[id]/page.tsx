@@ -1,30 +1,38 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { cache, type ReactNode, Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { Faceplate } from "@/components/faceplate";
-import { linkClass, outlineButtonClass } from "@/components/styles";
-import { tryAiFetch } from "@/lib/ai-service";
-import { type ItemPage, sourcePage } from "@/lib/catalog";
+import { linkClass, outlineButtonClass, tapLinkClass } from "@/components/styles";
+import { itemDescription, kindNames, sourcePage } from "@/lib/catalog";
 import { getCurrentUser } from "@/lib/session";
+import { shareImage } from "@/lib/share-picture";
+import { siteUrl } from "@/lib/site-url";
 import { type SpecField, specFields, type Specs, volts } from "@/lib/specs";
 import { itemKinds, itemTitle, languageName } from "@/lib/uploads";
 import { AliasForm } from "./alias-form";
-
-const getItem = cache(async (id: string): Promise<ItemPage | "missing" | null> => {
-  if (!/^\d{1,15}$/.test(id)) return "missing";
-  const response = await tryAiFetch(null, `/catalog/${id}`);
-  if (response?.status === 404) return "missing";
-  if (response?.ok) return response.json();
-  if (response) console.error(`AI service: ${response.status} for item ${id}`);
-  return null;
-});
+import { getItem } from "./get-item";
 
 export async function generateMetadata({ params }: PageProps<"/items/[id]">): Promise<Metadata> {
   const item = await getItem((await params).id);
   if (!item || item === "missing") return { title: "Synth KB" };
-  return { title: `${itemTitle(item)} specs and manual | Synth KB` };
+  const url = siteUrl(`/items/${item.id}`);
+  const description = itemDescription(item);
+  return {
+    title: `${itemTitle(item)} specs and manual | Synth KB`,
+    description,
+    alternates: { canonical: url },
+    // This replaces the values of the layout, so it repeats them.
+    openGraph: {
+      siteName: "Synth KB",
+      type: "website",
+      title: itemTitle(item),
+      description,
+      url,
+      images: shareImage(`/items/${item.id}/picture`, itemTitle(item)),
+    },
+  };
 }
 
 export default function Page({ params }: PageProps<"/items/[id]">) {
@@ -36,8 +44,6 @@ export default function Page({ params }: PageProps<"/items/[id]">) {
     </main>
   );
 }
-
-const kindNames = { module: "Eurorack module", synth: "Synthesizer", other: "Other equipment" };
 
 async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
   const [{ id }, user] = await Promise.all([params, getCurrentUser()]);
@@ -60,7 +66,7 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
       (admin && source ? `/api/documents/${source.id}/file#page=${number}` : undefined);
     if (!href) return `Page ${number}`;
     return (
-      <a href={href} target="_blank" rel="noreferrer" className={linkClass}>
+      <a href={href} target="_blank" rel="noreferrer" className={tapLinkClass}>
         Page {number}
       </a>
     );
@@ -69,10 +75,11 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
   return (
     <>
       <div className="bg-panel">
-        <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between gap-8 px-6 py-10">
-          <div className="min-w-0">
+        <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center gap-8 px-6 py-10">
+          {/* The panel goes below when the longest word of the name needs its place. */}
+          <div className="min-w-0 grow basis-[min-content]">
             <p className="text-lg font-semibold wrap-anywhere">{item.maker}</p>
-            <h1 className="heading mt-1 text-5xl wrap-anywhere sm:text-7xl">{item.name}</h1>
+            <h1 className="heading mt-1 text-5xl wrap-break-word sm:text-7xl">{item.name}</h1>
             {item.aliases.length > 0 && (
               <p className="mt-3 wrap-anywhere">Also called {item.aliases.join(", ")}</p>
             )}
@@ -84,10 +91,14 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
             </p>
           </div>
           {item.kind === "module" && specs?.hp && specs.hp.value > 0 && (
-            <Faceplate
-              hp={specs.hp.value}
-              className="h-32 max-w-2/5 shrink-0 sm:h-64"
-            />
+            <figure className="flex max-w-2/5 shrink-0 flex-col items-center gap-2">
+              <Faceplate
+                hp={specs.hp.value}
+                align="xMidYMax"
+                className="h-32 max-w-full sm:h-64"
+              />
+              <figcaption className="font-semibold">{specs.hp.value}&nbsp;HP wide</figcaption>
+            </figure>
           )}
         </div>
       </div>

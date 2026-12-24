@@ -63,6 +63,7 @@ Only the web app is public. The API and the database are reachable from inside t
 
 ## Check that it works
 
+- [ ] `/robots.txt` and `/sitemap.xml` show the real address of the site, not localhost.
 - [ ] The site opens on https, and `/sign-up` shows a form. Create an account with another address of yours; the email arrives and its link works.
 - [ ] In a private window, ask a question without signing in. This proves the Turnstile keys. If the box is grey, a key is missing. If every question is refused, the widget's hostname or a key is wrong; `railway logs --service web` says why.
 - [ ] Read `/privacy` and correct what is not true for you.

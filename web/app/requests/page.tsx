@@ -1,15 +1,36 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
-import { linkClass } from "@/components/styles";
+import { linkClass, tapLinkClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { signInPath } from "@/lib/next-path";
 import { type RequestBoard, requestTitle } from "@/lib/requests";
 import { getCurrentUser } from "@/lib/session";
+import { shareImage } from "@/lib/share-picture";
+import { siteUrl } from "@/lib/site-url";
 import { RequestForm } from "./request-form";
 import { VoteButton } from "./vote-button";
 
-export const metadata: Metadata = { title: "Requested manuals | Synth KB" };
+export async function generateMetadata(): Promise<Metadata> {
+  // The address of the site is only known when the server runs.
+  await connection();
+  const title = "Requested manuals | Synth KB";
+  const description =
+    "Synth and Eurorack manuals people are looking for. Vote for one, or ask for another.";
+  return {
+    title,
+    description,
+    openGraph: {
+      siteName: "Synth KB",
+      type: "website",
+      title,
+      description,
+      url: siteUrl("/requests"),
+      images: shareImage("/picture", "Synth KB: ask the manual"),
+    },
+  };
+}
 
 const PAGE = 50;
 
@@ -93,12 +114,12 @@ async function Board({ searchParams }: Pick<PageProps<"/requests">, "searchParam
         {(page > 1 || offset + active.length < total) && (
           <nav aria-label="Pages" className="flex gap-6 pt-4">
             {page > 1 && (
-              <Link href={`/requests?page=${page - 1}`} className={linkClass}>
+              <Link href={`/requests?page=${page - 1}`} className={tapLinkClass}>
                 Previous
               </Link>
             )}
             {offset + active.length < total && (
-              <Link href={`/requests?page=${page + 1}`} className={linkClass}>
+              <Link href={`/requests?page=${page + 1}`} className={tapLinkClass}>
                 Next
               </Link>
             )}

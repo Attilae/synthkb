@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
-import { buttonClass, linkClass, outlineButtonClass } from "@/components/styles";
+import { buttonClass, tapLinkClass, outlineButtonClass } from "@/components/styles";
 import type { Answer } from "@/lib/answers";
 import { fetchAnswer } from "@/lib/asker";
 import { sourcePage } from "@/lib/catalog";
@@ -102,7 +102,7 @@ function Answered({ answer }: { answer: Answer }) {
             {[...items.values()].map((item, index) => (
               <span key={item.id}>
                 {index > 0 && ", "}
-                <Link href={`/items/${item.id}`} className={linkClass}>
+                <Link href={`/items/${item.id}`} className={tapLinkClass}>
                   {itemTitle(item)}
                 </Link>
               </span>
@@ -177,7 +177,7 @@ function Unanswered({ answer }: { answer: Answer }) {
             {answer.items.map((item, index) => (
               <span key={item.id}>
                 {index > 0 && ", "}
-                <Link href={`/items/${item.id}`} className={linkClass}>
+                <Link href={`/items/${item.id}`} className={tapLinkClass}>
                   {itemTitle(item)}
                 </Link>
               </span>

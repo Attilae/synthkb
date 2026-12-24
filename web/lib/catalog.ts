@@ -1,7 +1,7 @@
 // The public catalog from ai/src/synthkb/catalog.py.
 
 import type { Specs } from "./specs";
-import { type Item, itemKinds } from "./uploads";
+import { type Item, itemKinds, itemTitle } from "./uploads";
 
 export type CatalogItem = Item & { aliases: string[]; hp: number | null };
 
@@ -19,6 +19,28 @@ export type ItemPage = Item & {
   specs_document_id: number | null;
   documents: PublishedManual[];
 };
+
+export const kindNames = {
+  module: "Eurorack module",
+  synth: "Synthesizer",
+  other: "Other equipment",
+};
+
+const nouns = { module: "a Eurorack module", synth: "a synthesizer", other: "" };
+
+/** For search results and shared links. Its specs are only ever ones an admin checked. */
+export function itemDescription(item: ItemPage): string {
+  const { hp, depth, current_plus_12v_ma: current } = item.specs ?? {};
+  const facts = [
+    itemTitle(item),
+    nouns[item.kind],
+    item.kind === "module" && hp && `${hp.value} HP wide`,
+    depth && `${depth.value} mm deep`,
+    item.kind === "module" && current && `${current.value} mA at +12 V`,
+  ].filter(Boolean);
+  const ask = item.specs ? "See its checked specs, or ask" : "Ask";
+  return `${facts.join(", ")}. ${ask} its manual and get answers with the page they are on.`;
+}
 
 export type CatalogFilter = { q: string; kind: string; maker: string };
 
