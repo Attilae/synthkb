@@ -137,7 +137,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
-- `evals/compare_search.py` compares keyword, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
+- `evals/compare_search.py` compares keyword, BM25, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. BM25 exists only there, computed in memory. Only answers are reranked, not `GET /search`.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 ### Answers
