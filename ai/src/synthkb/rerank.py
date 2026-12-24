@@ -4,21 +4,16 @@ It reads the question next to each passage, so it finds "weight" for "heavy".
 It can only reorder what search found, and answers work without it.
 """
 
-import logging
 import os
 from collections.abc import Callable
 from functools import lru_cache
 
 import httpx
 
-from synthkb.search import SearchResult
-
 VOYAGE_URL = "https://api.voyageai.com/v1/rerank"
 VOYAGE_MODEL = "rerank-3-lite"
 # Someone is waiting. Searching 100 passages took up to 1.1 seconds in total.
 TIMEOUT_SECONDS = 3
-
-logger = logging.getLogger(__name__)
 
 # The positions of the texts, best first.
 Reranker = Callable[[str, list[str]], list[int]]
@@ -57,21 +52,6 @@ def reranker_from_env() -> Reranker:
     return voyage_reranker(httpx.Client(), api_key)
 
 
-def rerank_text(result: SearchResult) -> str:
+def rerank_text(item: str, text: str) -> str:
     """Pages rarely repeat the product's name, but questions use it."""
-    return f"{result.item.maker} {result.item.name} manual\n{result.text}"
-
-
-def best_first(
-    rerank: Reranker, question: str, results: list[SearchResult]
-) -> dict[int, int] | None:
-    """Each chunk's place, or None if the reranker failed."""
-    chunks = list({result.chunk_id: result for result in results}.values())
-    if not chunks:
-        return {}
-    try:
-        order = rerank(question, [rerank_text(chunk) for chunk in chunks])
-    except Exception as exc:
-        logger.warning("could not rerank: %r", exc)
-        return None
-    return {chunks[index].chunk_id: place for place, index in enumerate(order)}
+    return f"{item} manual\n{text}"

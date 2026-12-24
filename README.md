@@ -35,6 +35,48 @@ Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): lin
 
 [docs/deployment.md](docs/deployment.md) explains how to put it online. `docker/check-images.sh` builds the production images and checks that they start.
 
+## How answers are written
+
+Questions are answered by a [LlamaIndex](https://developers.llamaindex.ai/python/llamaagents/workflows/) workflow. The model writes a draft, and code checks it before anyone sees it: every quote must be in the source it names, and every number must be in a cited source with the same unit.
+
+```mermaid
+flowchart LR
+    Q([Question]) --> F[find]
+    F -->|no sources| N([Not in the manuals])
+    F -->|sources| W[write]
+    W -->|not stated in them| N
+    W -->|draft| V[verify]
+    V -->|refused, once| W
+    V -->|every quote and number proven| A([Cited answer])
+    V -->|refused again| X([Failed])
+```
+
+| Part | LlamaIndex | Where |
+|---|---|---|
+| Steps and the retry | `Workflow` with typed events | `AnswerWorkflow` in `ai/src/synthkb/answers.py` |
+| Hybrid search in Postgres | custom `BaseRetriever` | `ai/src/synthkb/retrieval.py` |
+| Reranking with Voyage | custom `BaseNodePostprocessor` | `ai/src/synthkb/retrieval.py` |
+| Models through OpenRouter | `OpenAILike` with a strict JSON schema | `chat_model` in `ai/src/synthkb/openrouter.py` |
+
+Some parts are custom on purpose:
+
+- **Search** is one SQL statement that merges full-text and vector results and only sees published manuals, so a manual withdrawn during a request cannot appear. LlamaIndex's Postgres store keeps its own table and does not support SQLAlchemy 2.1.
+- **Retries** of the model client are off. Every call is reserved against a daily spending limit first, and hidden retries would pass it.
+- **PDF parsing and the job queue** stay outside the framework: uploads are hostile input, so they are read in a limited process without credentials.
+
+The workflow replaced a version written without a framework. Both answered 45 questions about eight manuals, 15 of which the manuals do not answer, three times each and at the same time:
+
+| | Model | Answered right | Refused right | Median | Cost per answer |
+|---|---|---|---|---|---|
+| Before | gpt-6-luna | 90/90 | 45/45 | 1.0 s | $0.00013 |
+| LlamaIndex | gpt-6-luna | 90/90 | 45/45 | 1.0 s | $0.00012 |
+| Before | mistral-5-flash | 90/90 | 45/45 | 2.0 s | $0.00023 |
+| LlamaIndex | mistral-5-flash | 90/90 | 45/45 | 2.1 s | $0.00021 |
+
+These questions were also used to tune the prompt, so they show that nothing got worse, not how well it does on new ones. The times leave out search. `ai/evals/compare_answers.py` repeats the test.
+
+## Integration and end-to-end tests
+
 The integration and end-to-end tests use throwaway services, separate from the local ones:
 
 ```console

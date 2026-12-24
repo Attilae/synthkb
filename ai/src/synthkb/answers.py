@@ -1,10 +1,11 @@
-"""Cited answers from published manuals and confirmed specs.
+"""Cited answers from published manuals and confirmed specs, as a LlamaIndex workflow.
 
 The model only sees numbered sources, and code checks everything it returns:
 each quote must be in the source it names, and each number in a statement must
 be in the sources it cites. What cannot be checked is not shown.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -16,6 +17,8 @@ from typing import Annotated, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import APIRouter, Depends
+from llama_index.core.schema import NodeWithScore
+from llama_index.core.workflow import Event, StartEvent, StopEvent, Workflow, step
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
@@ -32,9 +35,9 @@ from synthkb.models import (
     Item,
 )
 from synthkb.names import corrected, plain
-from synthkb.openrouter import Reply, chat_request, read_reply, settings
-from synthkb.rerank import Reranker, best_first, reranker_from_env
-from synthkb.search import SearchResult, search_chunks
+from synthkb.openrouter import Reply, ask_model, chat_model, settings
+from synthkb.rerank import Reranker, reranker_from_env
+from synthkb.retrieval import BestOfEachSearch, ManualRetriever
 from synthkb.specs import Cited, ItemSpecs
 from synthkb.spending import RERANK_COST, LimitReached, can_spend, reserve, settle
 
@@ -146,9 +149,6 @@ Writer = Callable[[Messages], Reply[DraftAnswer]]
 class Unsupported(Exception):
     """The model answered, but not in a way the sources prove."""
 
-    # Set once the model is not asked again.
-    cost: float | None = None
-
 
 # Finding sources
 
@@ -252,40 +252,41 @@ def find_sources(
 ) -> tuple[list[Source], list[int]]:
     """The sources for the model, and the items they are mainly about."""
     items, question, guess = about
-    # What each search found, and how many passages to keep from it.
-    searches: list[tuple[list[SearchResult], int]] = []
+    nodes: list[NodeWithScore] = []
+    keep: list[int] = []  # how many passages to keep from each search
+
+    def search(words: str, limit: int, item_id: int | None = None):
+        retriever = ManualRetriever(
+            session, embedding, limit=limit, item_id=item_id, search=len(keep)
+        )
+        return retriever.retrieve(words)
+
     for each in items:
         words = without_name(session, question, each)
-        candidates = CANDIDATES // len(items)
-        rows = search_chunks(session, words, embedding, item_id=each, limit=candidates)
-        searches.append((rows, max(4, PASSAGES // len(items))))
-    others: list[SearchResult] = []
+        nodes += search(words, CANDIDATES // len(items), each)
+        keep.append(max(4, PASSAGES // len(items)))
+    others: list[NodeWithScore] = []
     if not only_item and (guess or not items):
-        rows = search_chunks(session, question, embedding, limit=CANDIDATES)
-        searches.append((rows, PASSAGES))
+        nodes += search(question, CANDIDATES)
+        keep.append(PASSAGES)
     elif not only_item:
         # A name can also be an ordinary word, so look at the other manuals too.
         # Not reranked: that prefers another product's page that has the fact, and
         # the model then took its unit for this product.
-        others = search_chunks(session, question, embedding, limit=3)
+        others = search(question, 3)
     session.rollback()  # no open transaction while the reranker works
-    places = best_first(rerank, question, [row for rows, _ in searches for row in rows])
-    results: list[SearchResult] = []
-    for rows, keep in searches:
-        if places is not None:
-            rows = sorted(rows, key=lambda row: places[row.chunk_id])
-        results += rows[:keep]
-    results += others
-    main = items or list(dict.fromkeys(row.item.id for row in results))[:2]
+    best = BestOfEachSearch(rerank=rerank, keep=keep)
+    results = best.postprocess_nodes(nodes, query_str=question) + others
+    main = items or list(dict.fromkeys(row.metadata["item_id"] for row in results))[:2]
     passages = {
-        row.chunk_id: Source(
+        row.node_id: Source(
             kind="passage",
-            item_id=row.item.id,
-            item=f"{row.item.maker} {row.item.name}",
-            document_id=row.document_id,
-            page=row.page,
+            item_id=row.metadata["item_id"],
+            item=row.metadata["item"],
+            document_id=row.metadata["document_id"],
+            page=row.metadata["page"],
             text=row.text,
-            chunk_id=row.chunk_id,
+            chunk_id=row.metadata["chunk_id"],
         )
         for row in results
     }
@@ -429,59 +430,149 @@ def check(draft: DraftAnswer, sources: list[Source], question: str) -> Checked:
     return Checked(title, points, sorted(chunk_ids))
 
 
-class Written(NamedTuple):
-    checked: Checked | None  # None when the sources do not answer the question
-    model: str
-    cost: float
-
-
-def write_answer(
-    question: str, sources: list[Source], write: Writer, guess: str | None = None
-) -> Written:
-    """Ask the model, and once more with the problems if a check fails."""
+def first_messages(question: str, sources: list[Source], guess: str | None) -> Messages:
     note = (
         f"\n\nNo product is spelled like in the question. It probably means {guess}."
         " If it is clearly about another product, evidence is unrelated."
         if guess
         else ""
     )
-    messages = [
+    return [
         {"role": "system", "content": SYSTEM},
         {
             "role": "user",
             "content": f"{format_sources(sources)}\n\nQuestion: {question}{note}",
         },
     ]
-    cost = 0.0
-    for attempt in (1, 2):
-        reply = write(messages)
-        cost += reply.cost or 0
-        if reply.output.evidence != "stated":
-            return Written(None, reply.model, cost)
+
+
+class Asked(StartEvent):
+    question: str
+    # The name that a misspelled one was taken for.
+    guess: str | None = None
+
+
+class Found(Event):
+    """Sources to write an answer from."""
+
+    messages: Messages
+
+
+class Drafted(Event):
+    draft: DraftAnswer
+    messages: Messages
+
+
+class Refused(Event):
+    """The draft failed the checks, and these messages ask for a better one."""
+
+    messages: Messages
+
+
+class Written(StopEvent):
+    """How it ended. Without an answer or an error, the sources do not answer it."""
+
+    item_ids: list[int]
+    checked: Checked | None = None
+    model: str | None = None
+    # In US dollars, without reranking. None: the model was asked, at an unknown cost.
+    cost: float | None = 0.0
+    error: Exception | None = None
+
+
+# The sources, and the items they are mainly about.
+Finder = Callable[[], tuple[list[Source], list[int]]]
+
+
+class AnswerWorkflow(Workflow):
+    """Asked -> find -> Found -> write -> Drafted -> verify -> Written
+                                   ^                   |
+                                   +----- Refused <----+   (once)
+
+    One instance answers one question. Only an error while finding sources is raised;
+    after that, `Written` also says what was spent.
+    """
+
+    def __init__(self, find: Finder, write: Writer) -> None:
+        # The clients have their own time limits, and a paid call is not abandoned.
+        super().__init__(timeout=None)
+        self._find = find
+        self._write = write
+        self._asked: Asked
+        self._sources: list[Source] = []
+        self._items: list[int] = []
+        self._model: str | None = None
+        self._cost = 0.0
+        self._attempts = 0
+
+    @step
+    async def find(self, event: Asked) -> Found | Written:
+        self._asked = event
+        self._sources, self._items = await asyncio.to_thread(self._find)
+        if not self._sources:
+            return Written(item_ids=self._items)
+        return Found(
+            messages=first_messages(event.question, self._sources, event.guess)
+        )
+
+    @step
+    async def write(self, event: Found | Refused) -> Drafted | Written:
+        self._attempts += 1
         try:
-            checked = check(reply.output, sources, question)
-            return Written(checked, reply.model, cost)
+            reply = await asyncio.to_thread(self._write, event.messages)
+        except Exception as exc:
+            return Written(item_ids=self._items, cost=None, error=exc)
+        self._model = reply.model
+        self._cost += reply.cost or 0
+        if reply.output.evidence != "stated":
+            return self._written()
+        return Drafted(draft=reply.output, messages=event.messages)
+
+    @step
+    async def verify(self, event: Drafted) -> Refused | Written:
+        try:
+            checked = check(event.draft, self._sources, self._asked.question)
+            return self._written(checked=checked)
         except Unsupported as exc:
-            logger.info("answer attempt %s refused: %s", attempt, exc)
-            if attempt == 2:
-                exc.cost = cost
-                raise
-            messages += [
-                {"role": "assistant", "content": reply.output.model_dump_json()},
-                {
-                    "role": "user",
-                    "content": f"Your answer was refused. {exc} Correct it, and"
-                    " drop what the sources do not prove. If nothing is left, set"
-                    " evidence to absent.",
-                },
-            ]
-    raise AssertionError("unreachable")
+            logger.info("answer attempt %s refused: %s", self._attempts, exc)
+            if self._attempts == 2:
+                return self._written(error=exc)
+            return Refused(
+                messages=[
+                    *event.messages,
+                    {"role": "assistant", "content": event.draft.model_dump_json()},
+                    {
+                        "role": "user",
+                        "content": f"Your answer was refused. {exc} Correct it, and"
+                        " drop what the sources do not prove. If nothing is left, set"
+                        " evidence to absent.",
+                    },
+                ]
+            )
+
+    def _written(self, **result: Any) -> Written:
+        return Written(
+            item_ids=self._items, model=self._model, cost=self._cost, **result
+        )
+
+
+def write_answer(
+    question: str, find: Finder, write: Writer, guess: str | None = None
+) -> Written:
+    """Run the workflow to its end. For threads without an event loop of their own."""
+
+    async def run() -> Written:
+        workflow = AnswerWorkflow(find, write)
+        return await workflow.run(start_event=Asked(question=question, guess=guess))
+
+    return asyncio.run(run())
 
 
 def openrouter_writer(client: httpx.Client, api_key: str, models: list[str]) -> Writer:
+    model = chat_model(client, api_key, models, DraftAnswer)
+
     def write(messages: Messages) -> Reply[DraftAnswer]:
-        request = chat_request(api_key, models, messages, DraftAnswer)
-        return read_reply(client.post(**request), DraftAnswer)
+        return ask_model(model, messages, DraftAnswer)
 
     return write
 
@@ -638,45 +729,40 @@ def ask(
         raise error(404, "item_not_found")
     answer_id, expense_id = reserve_question(session, asker, body.question)
     start = time.monotonic()
-    written = None
-    # Nothing is spent until the model is asked. None: asked, at an unknown cost.
-    cost: float | None = 0.0
-    sources: list[Source] = []
-    items: list[int] = []
     try:
         if body.item_id is None:
             about = mentioned_items(session, body.question)
         else:
             about = Mentioned([body.item_id], body.question)
-        session.rollback()  # nor while the question is embedded
-        embedding = embed_query(embedders, about.search)
-        sources, items = find_sources(
-            session, about, embedding, rerank, only_item=body.item_id is not None
-        )
-        session.rollback()  # no open transaction while the model writes
-        if sources:
-            cost = None
-            written = write_answer(body.question, sources, write, about.guess)
-            cost = written.cost
-        failed = False
+
+        def find() -> tuple[list[Source], list[int]]:
+            session.rollback()  # no open transaction while the question is embedded
+            embedding = embed_query(embedders, about.search)
+            found = find_sources(
+                session, about, embedding, rerank, only_item=body.item_id is not None
+            )
+            session.rollback()  # nor while the model writes
+            return found
+
+        written = write_answer(body.question, find, write, about.guess)
     except Exception as exc:
-        logger.warning("answer %s failed: %r", answer_id, exc)
+        # Nothing was spent: the model is only asked once there are sources.
+        written = Written(item_ids=[], error=exc)
+    if written.error is not None:
+        logger.warning("answer %s failed: %r", answer_id, written.error)
         session.rollback()
-        failed = True
-        if isinstance(exc, Unsupported):
-            cost = exc.cost
 
     answer = session.get_one(Answer, answer_id)
-    answer.item_ids = items
+    answer.item_ids = written.item_ids
     answer.latency_ms = round((time.monotonic() - start) * 1000)
     answer.prompt_version = PROMPT_VERSION
-    answer.cost = cost
-    settle(session, expense_id, None if cost is None else cost + RERANK_COST)
-    if written is not None:
-        answer.model = written.model
-    if failed:
+    answer.cost = written.cost
+    answer.model = None if written.error is not None else written.model
+    cost = None if written.cost is None else written.cost + RERANK_COST
+    settle(session, expense_id, cost)
+    if written.error is not None:
         answer.status = AnswerStatus.FAILED
-    elif written is None or written.checked is None:
+    elif written.checked is None:
         answer.status = AnswerStatus.NOT_FOUND
     else:
         answer.status = AnswerStatus.ANSWERED
@@ -684,7 +770,7 @@ def ask(
         answer.points = [point.model_dump() for point in written.checked.points]
         answer.cited_chunk_ids = written.checked.chunk_ids
     session.commit()
-    if failed:
+    if written.error is not None:
         raise error(502, "answer_failed")
     return AnswerCreated(id=answer.id, status=answer.status)
 

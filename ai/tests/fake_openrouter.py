@@ -50,7 +50,9 @@ def fake_writer() -> Writer:
                 }
                 draft = {"evidence": "stated", "title": "Here it is", "points": [point]}
                 break
-        choice = {"finish_reason": "stop", "message": {"content": json.dumps(draft)}}
+        # LlamaIndex refuses a message without a role.
+        message = {"role": "assistant", "content": json.dumps(draft)}
+        choice = {"finish_reason": "stop", "message": message}
         return httpx.Response(
             200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
         )
