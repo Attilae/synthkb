@@ -1,6 +1,8 @@
 "use client";
 
 import { type ReactNode, useActionState, useEffect, useId, useState } from "react";
+import { FunctionSelect } from "@/components/function-select";
+import { PicturePicker } from "@/components/picture-picker";
 import {
   buttonClass,
   dangerButtonClass,
@@ -51,12 +53,14 @@ export function Decision(props: {
 
 function Approve({
   submissionId,
+  documentId,
   itemId,
   items,
   details,
   startReject,
 }: {
   submissionId: number;
+  documentId: number;
   itemId: number | null;
   items: Item[];
   details: ManualDetails | "reading" | "failed";
@@ -68,17 +72,20 @@ function Approve({
   const known = itemId ?? items.find(({ id }) => id === found?.item_id)?.id;
   // Only what the admin changed, so details that arrive later never replace it. Kept in
   // state: React resets a form's own values after its action, even a refused one.
-  const [edits, setEdits] = useState<Partial<Record<"maker" | "name" | "kind" | "item", string>>>({});
+  type Field = "maker" | "name" | "kind" | "main" | "second" | "item";
+  const [edits, setEdits] = useState<Partial<Record<Field, string>>>({});
   const [chosen, setChoice] = useState<"new" | "existing">();
   const choice = chosen ?? (known === undefined ? "new" : "existing");
   const draft = {
     maker: found?.maker ?? "",
     name: found?.name ?? "",
     kind: found?.kind ?? "module",
+    main: found?.functions?.[0] ?? "",
+    second: found?.functions?.[1] ?? "",
     item: known ?? "",
     ...edits,
   };
-  const set = (field: keyof typeof edits) => (event: { target: { value: string } }) => {
+  const set = (field: Field) => (event: { target: { value: string } }) => {
     setEdits({ ...edits, [field]: event.target.value });
     // Details that arrive while someone types must not switch to the other choice.
     setChoice(choice);
@@ -141,6 +148,20 @@ function Approve({
                 ))}
               </select>
             </label>
+            {draft.kind === "module" && (
+              <div className="grid grid-cols-2 items-end gap-3.5">
+                <FunctionSelect
+                  label="Main function"
+                  value={draft.main}
+                  onChange={set("main")}
+                />
+                <FunctionSelect
+                  label="Second function"
+                  value={draft.second}
+                  onChange={set("second")}
+                />
+              </div>
+            )}
           </>
         )}
         <label className={radio}>
@@ -166,6 +187,10 @@ function Approve({
           </label>
         )}
       </fieldset>
+      <PicturePicker
+        documentId={documentId}
+        none={choice === "existing" ? "Leave it as it is" : "No picture"}
+      />
       <Problem>{pending ? undefined : state.error}</Problem>
       <div className="flex flex-wrap gap-3">
         <button type="submit" disabled={pending} className={`${buttonClass} grow`}>

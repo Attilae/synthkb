@@ -16,6 +16,7 @@ from synthkb.models import (
     DocumentStatus,
     Item,
     ItemKind,
+    ModuleFunction,
     Request,
     RequestStatus,
     RequestVote,
@@ -84,6 +85,32 @@ def assert_rejected(session: Session, constraint: str, *rows: Base) -> None:
     with pytest.raises(IntegrityError) as error:
         session.flush()
     assert error.value.orig.diag.constraint_name == constraint
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"functions": ["toaster"]}, "ck_items_functions"),
+        ({"functions": ["vca", "vca"]}, "ck_items_two_functions"),
+        ({"functions": ["vca", "lfo", "mixer"]}, "ck_items_two_functions"),
+        (
+            {"kind": ItemKind.SYNTH, "functions": ["vca"]},
+            "ck_items_only_modules_have_functions",
+        ),
+    ],
+)
+def test_only_modules_have_up_to_two_known_functions(
+    session, values, constraint
+) -> None:
+    assert_rejected(session, constraint, make_item(**values))
+
+
+def test_every_function_is_allowed_by_the_migration(session) -> None:
+    session.add_all(
+        make_item(name=function, functions=[function.value])
+        for function in ModuleFunction
+    )
+    session.flush()
 
 
 def test_migrations_match_the_models(migrated) -> None:

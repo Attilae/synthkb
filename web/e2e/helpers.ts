@@ -112,9 +112,9 @@ export async function ai(role: Role, path: string, init: RequestInit = {}) {
   return fetch(aiUrl + path, { ...init, headers });
 }
 
-/** A one-page PDF with this text. */
-export function pdf(text: string): string {
-  const stream = `BT /F1 12 Tf 40 150 Td (${text}) Tj ET`;
+/** A one-page PDF with this text, and a drawing in PDF commands. */
+export function pdf(text: string, drawing = ""): string {
+  const stream = `BT /F1 12 Tf 40 150 Td (${text}) Tj ET ${drawing}`;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

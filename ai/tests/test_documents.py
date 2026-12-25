@@ -663,3 +663,15 @@ def test_withdrawn_manuals_are_not_sent_to_a_provider(
         session.commit()
     assert list(fill_embeddings(engine, both())) == []
     assert set(filled(engine)) == {(False, True)}
+
+
+def test_a_new_module_can_have_functions_but_a_synth_cannot(
+    client, engine, pdf
+) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    new = {**MATHS["new_item"], "functions": ["envelope", "lfo"]}
+    synth = {"new_item": {**new, "kind": "synth"}}
+    assert approve(client, submission_id, synth).status_code == 422
+    assert approve(client, submission_id, {"new_item": new}).status_code == 200
+    with Session(engine) as session:
+        assert session.scalars(select(Item.functions)).one() == ["envelope", "lfo"]

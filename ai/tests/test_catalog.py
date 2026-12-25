@@ -233,6 +233,9 @@ def test_the_catalog_does_not_say_who_did_what(client, add_manual) -> None:
         ("GET", "/specs"),
         ("GET", "/documents/1/specs"),
         ("PUT", "/documents/1/specs"),
+        ("PUT", "/items/1/functions"),
+        ("PUT", "/items/1/picture"),
+        ("GET", "/documents/1/pictures"),
         ("POST", "/documents/1/specs/skip"),
         ("POST", "/documents/1/specs/extract"),
     ],
@@ -244,3 +247,27 @@ def test_only_admins_review_specs(monkeypatch, method, path) -> None:
     client = TestClient(app)
     assert client.request(method, path, json={}).status_code == 401
     assert client.request(method, path, json={}, headers=auth()).status_code == 403
+
+
+def test_admins_set_what_a_module_does(client, engine, add_manual) -> None:
+    item_id = add_manual().item_id
+    path = f"/items/{item_id}/functions"
+
+    def put(*functions, path=path):
+        return client.put(path, json={"functions": functions}, headers=ADMIN)
+
+    assert client.get(f"/catalog/{item_id}").json()["functions"] == []
+    assert put("envelope", "lfo").json() == {"functions": ["envelope", "lfo"]}
+    assert client.get(f"/catalog/{item_id}").json()["functions"] == ["envelope", "lfo"]
+    assert client.get("/catalog").json()[0]["functions"] == ["envelope", "lfo"]
+    assert put("vca", "vca").json() == {"functions": ["vca"]}
+    assert put("vca", "lfo", "mixer").status_code == 422
+    assert put("toaster").status_code == 422
+    assert put().json() == {"functions": []}
+    assert put("vca", path="/items/999999/functions").status_code == 404
+
+    with Session(engine) as session:
+        session.get_one(Item, item_id).kind = "synth"
+        session.commit()
+    assert put("vca").status_code == 422
+    assert put().status_code == 200

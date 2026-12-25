@@ -2,12 +2,15 @@
 
 import { redirect } from "next/navigation";
 import { errorCode, tryAiFetch } from "@/lib/ai-service";
+import { functionsIn } from "@/lib/functions";
 import { requireAdmin } from "@/lib/session";
+import { cutoutIn } from "@/lib/uploads";
 
 export type ReviewState = { error?: string };
 
 const messages: Record<string, string> = {
   already_reviewed: "Someone has already reviewed this upload. Reload the page.",
+  unreadable_pdf: "That picture could not be cut from the PDF. Choose another one or none.",
   item_exists: "That item already exists. Choose it from the items we have.",
   item_not_found: "That item no longer exists. Choose another one.",
   not_withdrawable: "It is no longer published. Reload the page.",
@@ -45,9 +48,12 @@ export async function approve(_: ReviewState, form: FormData): Promise<ReviewSta
   } else {
     const [maker, name] = [text(form, "maker"), text(form, "name")];
     if (!maker || !name) return { error: "Fill in the maker and name first." };
-    body = { new_item: { maker, name, kind: text(form, "kind") } };
+    body = { new_item: { maker, name, kind: text(form, "kind"), functions: functionsIn(form) } };
   }
-  const state = await send(`/submissions/${number(form.get("submission_id"))}/approve`, body);
+  const state = await send(`/submissions/${number(form.get("submission_id"))}/approve`, {
+    ...body,
+    picture: cutoutIn(form),
+  });
   if (state.error) return state;
   redirect("/review");
 }

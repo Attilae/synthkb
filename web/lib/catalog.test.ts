@@ -8,8 +8,10 @@ const item: ItemPage = {
   name: "Maths",
   kind: "module",
   aliases: [],
+  functions: [],
   specs: null,
   specs_document_id: null,
+  picture: null,
   documents: [],
 };
 const specs: Specs = {

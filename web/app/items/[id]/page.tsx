@@ -4,14 +4,18 @@ import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { Faceplate } from "@/components/faceplate";
+import { ItemPicture } from "@/components/item-picture";
 import { linkClass, outlineButtonClass, tapLinkClass } from "@/components/styles";
 import { itemDescription, kindNames, sourcePage } from "@/lib/catalog";
+import { functionNames } from "@/lib/functions";
 import { getCurrentUser } from "@/lib/session";
 import { shareImage } from "@/lib/share-picture";
 import { siteUrl } from "@/lib/site-url";
 import { type SpecField, specFields, type Specs, volts } from "@/lib/specs";
 import { itemKinds, itemTitle, languageName } from "@/lib/uploads";
 import { AliasForm } from "./alias-form";
+import { FunctionForm } from "./function-form";
+import { PictureForm } from "./picture-form";
 import { getItem } from "./get-item";
 
 export async function generateMetadata({ params }: PageProps<"/items/[id]">): Promise<Metadata> {
@@ -84,13 +88,21 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
               <p className="mt-3 wrap-anywhere">Also called {item.aliases.join(", ")}</p>
             )}
             <p className="mt-5 max-w-[50ch] text-lg">
-              {kindNames[item.kind]}.{" "}
+              {[kindNames[item.kind], ...functionNames(item.functions)].join(", ")}.{" "}
               {specs
                 ? "An admin checked these specs against the manual."
                 : "An admin has not checked its specs yet."}
             </p>
           </div>
-          {item.kind === "module" && specs?.hp && specs.hp.value > 0 && (
+          {item.picture && (
+            <figure className="flex max-w-full shrink-0 flex-col gap-2">
+              <div className="h-56 w-80 max-w-full rounded-md bg-background p-3 sm:h-72">
+                <ItemPicture item={{ ...item, hp: null }} />
+              </div>
+              <figcaption className="text-label">From the {item.maker} manual</figcaption>
+            </figure>
+          )}
+          {!item.picture && item.kind === "module" && specs?.hp && specs.hp.value > 0 && (
             <figure className="flex max-w-2/5 shrink-0 flex-col items-center gap-2">
               <Faceplate
                 hp={specs.hp.value}
@@ -166,7 +178,17 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
               {specs ? "Correct the specs" : "Check the specs"}
             </Link>
           )}
+          {admin && (
+            <PictureForm
+              itemId={item.id}
+              documentId={(source ?? documents[0]).id}
+              hasPicture={item.picture !== null}
+            />
+          )}
           {admin && <AliasForm itemId={item.id} aliases={item.aliases} />}
+          {admin && item.kind === "module" && (
+            <FunctionForm itemId={item.id} functions={item.functions} />
+          )}
         </div>
       </section>
     </>

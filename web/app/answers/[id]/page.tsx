@@ -4,10 +4,12 @@ import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
-import { buttonClass, tapLinkClass, outlineButtonClass } from "@/components/styles";
+import { cardGridClass, ItemCard } from "@/components/item-card";
+import { buttonClass, outlineButtonClass } from "@/components/styles";
+import { aiGet } from "@/lib/ai-service";
 import type { Answer } from "@/lib/answers";
 import { fetchAnswer } from "@/lib/asker";
-import { sourcePage } from "@/lib/catalog";
+import { type CatalogItem, pickItems, sourcePage } from "@/lib/catalog";
 import { signInPath } from "@/lib/next-path";
 import { getCurrentUser } from "@/lib/session";
 import { itemTitle } from "@/lib/uploads";
@@ -47,6 +49,10 @@ async function AnswerView({ params }: Pick<PageProps<"/answers/[id]">, "params">
     notFound();
   }
   const answer: Answer | null = response?.ok ? await response.json() : null;
+  const about = answer?.status === "answered" ? answer.documents.map(({ item }) => item) : answer?.items;
+  const items = about?.length
+    ? pickItems(await aiGet<CatalogItem[]>(null, "/catalog"), about.map(({ id }) => id))
+    : [];
 
   return (
     <>
@@ -65,15 +71,15 @@ async function AnswerView({ params }: Pick<PageProps<"/answers/[id]">, "params">
           This answer is unavailable right now. Try again in a moment.
         </p>
       ) : answer.status === "answered" ? (
-        <Answered answer={answer} />
+        <Answered answer={answer} items={items} />
       ) : (
-        <Unanswered answer={answer} />
+        <Unanswered answer={answer} items={items} />
       )}
     </>
   );
 }
 
-function Answered({ answer }: { answer: Answer }) {
+function Answered({ answer, items }: { answer: Answer; items: CatalogItem[] }) {
   const manuals = new Map(answer.documents.map((document) => [document.id, document]));
   const points = answer.points.map(({ text, citations }) => ({
     text,
@@ -86,7 +92,6 @@ function Answered({ answer }: { answer: Answer }) {
       };
     }),
   }));
-  const items = new Map(answer.documents.map(({ item }) => [item.id, item]));
   return (
     <>
       <Evidence
@@ -97,18 +102,13 @@ function Answered({ answer }: { answer: Answer }) {
       />
       <section className="mt-auto bg-surface">
         <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
-          <p>
-            More about{" "}
-            {[...items.values()].map((item, index) => (
-              <span key={item.id}>
-                {index > 0 && ", "}
-                <Link href={`/items/${item.id}`} className={tapLinkClass}>
-                  {itemTitle(item)}
-                </Link>
-              </span>
-            ))}
-          </p>
-          <p className="mt-2 text-label text-muted">
+          {items.length > 0 && (
+            <>
+              <h2 className="heading mb-4 text-2xl">More about</h2>
+              <ItemCards items={items} />
+            </>
+          )}
+          <p className="mt-6 text-label text-muted">
             Written by an AI model from the quoted passages. Check the page before you wire
             anything up. Pages are counted from the start of the PDF.
           </p>
@@ -140,7 +140,7 @@ const unanswered = {
 /** How long ago it was asked, in milliseconds. */
 const ageOf = (answer: Answer) => Date.now() - new Date(answer.created_at).getTime();
 
-function Unanswered({ answer }: { answer: Answer }) {
+function Unanswered({ answer, items }: { answer: Answer; items: CatalogItem[] }) {
   const { title, text, note } = unanswered[answer.status as keyof typeof unanswered];
   return (
     <div className="mx-auto grid w-full max-w-[1400px] items-start gap-x-16 gap-y-10 px-6 py-10 lg:grid-cols-2">
@@ -171,20 +171,27 @@ function Unanswered({ answer }: { answer: Answer }) {
             Upload one
           </Link>
         </div>
-        {answer.items.length > 0 && (
-          <p className="mt-6 border-t border-line pt-5">
-            Or look through what we do have:{" "}
-            {answer.items.map((item, index) => (
-              <span key={item.id}>
-                {index > 0 && ", "}
-                <Link href={`/items/${item.id}`} className={tapLinkClass}>
-                  {itemTitle(item)}
-                </Link>
-              </span>
-            ))}
-          </p>
-        )}
       </aside>
+      {items.length > 0 && (
+        <section aria-labelledby="have" className="lg:col-span-2">
+          <h2 id="have" className="heading mb-4 text-2xl">
+            Or look through what we do have
+          </h2>
+          <ItemCards items={items} />
+        </section>
+      )}
     </div>
+  );
+}
+
+function ItemCards({ items }: { items: CatalogItem[] }) {
+  return (
+    <ul className={cardGridClass}>
+      {items.map((item) => (
+        <li key={item.id}>
+          <ItemCard item={item} />
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -23,6 +23,7 @@ from tokens import SECRET, auth
 
 ADMIN = auth(role="admin", sub="admin_1")
 MATHS = "maker: Make Noise; name: MATHS; kind: module; language: en; revision: v2;"
+MATHS += " functions: envelope, lfo;"
 
 
 class FakeStorage:
@@ -92,6 +93,7 @@ def test_an_admin_sees_what_was_read_at_upload(client, engine, asked, pdf) -> No
         "maker": "Make Noise",
         "name": "MATHS",
         "kind": "module",
+        "functions": ["envelope", "lfo"],
         "revision": "v2",
         "language": "en",
         "source_url": None,
@@ -222,3 +224,16 @@ def test_the_request_uses_the_details_schema() -> None:
     assert reply.output == ManualDetails()
     schema = sent[0]["response_format"]["json_schema"]["schema"]
     assert schema["required"] == list(ManualDetails.model_fields)
+
+
+@pytest.mark.parametrize(
+    ("kind", "read", "kept"),
+    [
+        ("module", ["filter", "filter", "vca", "lfo"], ["filter", "vca"]),
+        ("module", None, []),
+        ("synth", ["voice"], None),
+    ],
+)
+def test_only_modules_keep_two_different_functions(kind, read, kept) -> None:
+    draft = details.ManualDetails(kind=kind, functions=read)
+    assert details.checked(draft, []).functions == kept

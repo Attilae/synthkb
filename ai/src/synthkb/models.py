@@ -37,6 +37,39 @@ class ItemKind(StrEnum):
     OTHER = "other"
 
 
+class ModuleFunction(StrEnum):
+    """What a module does. Their names for people are in web/lib/functions.ts."""
+
+    ATTENUATOR = "attenuator"
+    CLOCK = "clock"
+    CONTROLLER = "controller"
+    DELAY = "delay"
+    DISTORTION = "distortion"
+    DRUM = "drum"
+    EFFECT = "effect"
+    ENVELOPE = "envelope"
+    FILTER = "filter"
+    IO = "io"
+    LFO = "lfo"
+    LOGIC = "logic"
+    MIDI = "midi"
+    MIXER = "mixer"
+    MULTI = "multi"
+    MULTIPLE = "multiple"
+    OSCILLATOR = "oscillator"
+    QUANTIZER = "quantizer"
+    RANDOM = "random"
+    RESONATOR = "resonator"
+    REVERB = "reverb"
+    SAMPLER = "sampler"
+    SCOPE = "scope"
+    SEQUENCER = "sequencer"
+    SWITCH = "switch"
+    UTILITY = "utility"
+    VCA = "vca"
+    VOICE = "voice"
+
+
 class DocumentStatus(StrEnum):
     PENDING_REVIEW = "pending_review"
     APPROVED = "approved"
@@ -142,6 +175,10 @@ class Item(Record, Updated, Base):
     aliases: Mapped[list[str]] = mapped_column(
         ARRAY(Text), server_default=text("'{}'")
     )
+    # At most two ModuleFunction values, the main one first. Only for modules.
+    functions: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'")
+    )
     # A dumped synthkb.specs.ItemSpecs. Always confirmed by an admin: what a model
     # extracted stays in Document.extracted_specs until then.
     specs: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
@@ -153,6 +190,14 @@ class Item(Record, Updated, Base):
         )
     )
 
+    # Cut from this manual by an admin's choice; see pictures.py.
+    picture_sha256: Mapped[str | None]
+    picture_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "documents.id", name="fk_items_picture_document_id_documents", use_alter=True
+        )
+    )
+
     documents: Mapped[list["Document"]] = relationship(
         back_populates="item", foreign_keys="Document.item_id"
     )
@@ -161,6 +206,24 @@ class Item(Record, Updated, Base):
         CheckConstraint(
             "num_nulls(specs, specs_verified_by, specs_document_id) IN (0, 3)",
             name="specs_are_verified",
+        ),
+        CheckConstraint(
+            "num_nulls(picture_sha256, picture_document_id) IN (0, 2)",
+            name="picture_has_document",
+        ),
+        CheckConstraint(
+            "functions <@ ARRAY["
+            + ", ".join(f"'{function.value}'" for function in ModuleFunction)
+            + "]",
+            name="functions",
+        ),
+        CheckConstraint(
+            "cardinality(functions) < 2 OR"
+            " (cardinality(functions) = 2 AND functions[1] <> functions[2])",
+            name="two_functions",
+        ),
+        CheckConstraint(
+            "kind = 'module' OR functions = '{}'", name="only_modules_have_functions"
         ),
         Index(
             "uq_items_maker_name", text("lower(maker)"), text("lower(name)"), unique=True
