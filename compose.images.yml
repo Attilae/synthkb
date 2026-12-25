@@ -1,0 +1,66 @@
+# Runs the production images the way Railway does, on top of the test services:
+# migrate, wait for health, then start. docker/check-images.sh uses it.
+name: synthkb-images
+
+x-ai: &ai
+  build: ai
+  image: synthkb-images-ai
+  environment:
+    DATABASE_URL: postgresql://synthkb:synthkb@postgres:5432/synthkb
+    AUTH_TOKEN_SECRET: images-only-token-secret-0123456789abcdef
+    S3_ENDPOINT_URL: http://storage:8333
+    S3_BUCKET: synthkb
+    AWS_ACCESS_KEY_ID: synthkb
+    AWS_SECRET_ACCESS_KEY: synthkb-test
+    AWS_DEFAULT_REGION: us-east-1
+    VOYAGE_API_KEY: not-a-real-key
+  depends_on: &ready
+    postgres: { condition: service_healthy }
+    storage: { condition: service_healthy }
+
+x-web: &web
+  build: web
+  image: synthkb-images-web
+  environment:
+    DATABASE_URL: postgresql://synthkb:synthkb@postgres:5432/synthkb
+    BETTER_AUTH_SECRET: images-only-session-secret-0123456789abcdef
+    BETTER_AUTH_URL: http://localhost:53000
+    AUTH_TOKEN_SECRET: images-only-token-secret-0123456789abcdef
+    AI_SERVICE_URL: http://api:8000
+    SMTP_URL: smtp://mail:1025
+    EMAIL_FROM: Synth KB <hello@synthkb.test>
+  depends_on: *ready
+
+services:
+  postgres:
+    extends: { file: compose.test.yml, service: postgres }
+    # The one in .railway/railway.ts.
+    image: ghcr.io/railwayapp-templates/postgres-ssl:17
+    ports: !reset []
+  storage:
+    extends: { file: compose.test.yml, service: storage }
+    ports: !reset []
+
+  migrate-ai:
+    <<: *ai
+    command: alembic upgrade head
+  migrate-web:
+    <<: *web
+    command: node_modules/.bin/auth migrate --yes
+
+  api:
+    <<: *ai
+    depends_on:
+      migrate-ai: { condition: service_completed_successfully }
+  worker:
+    <<: *ai
+    command: kb worker
+    stop_grace_period: 20s
+    depends_on:
+      migrate-ai: { condition: service_completed_successfully }
+  web:
+    <<: *web
+    ports:
+      - "127.0.0.1:53000:3000"
+    depends_on:
+      migrate-web: { condition: service_completed_successfully }

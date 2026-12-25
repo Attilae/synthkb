@@ -2,10 +2,17 @@ import { randomUUID } from "node:crypto";
 import { getMigrations } from "better-auth/db/migration";
 import { Client, type Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { hashToken } from "./invite-plugin";
+import { HUMAN_HEADER, INVITE_HEADER } from "./sign-up-headers";
 
 const server = process.env.TEST_DATABASE_URL;
 const origin = "http://localhost:3000";
 const password = "correct horse battery";
+
+const sent = vi.hoisted(() => [] as { to: string; subject: string; text: string }[]);
+vi.mock("./email", () => ({
+  sendEmail: async (message: (typeof sent)[number]) => void sent.push(message),
+}));
 
 // Runs in its own temporary database, like the Python schema tests.
 describe.skipIf(!server)("auth", () => {
@@ -29,6 +36,7 @@ describe.skipIf(!server)("auth", () => {
     vi.stubEnv("DATABASE_URL", url.href);
     vi.stubEnv("BETTER_AUTH_SECRET", "s".repeat(32));
     vi.stubEnv("BETTER_AUTH_URL", origin);
+    vi.stubEnv("OPEN_SIGN_UP", "true");
     ({ auth } = await import("./auth"));
     await (await getMigrations(auth.options)).runMigrations();
   });
@@ -40,11 +48,11 @@ describe.skipIf(!server)("auth", () => {
   });
 
   /** Through the HTTP handler, as a browser would. */
-  function post(path: string, body: object, cookie = "") {
+  function post(path: string, body: object, cookie = "", headers = {}) {
     return auth.handler(
       new Request(`${origin}/api/auth${path}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie },
+        headers: { "Content-Type": "application/json", Origin: origin, Cookie: cookie, ...headers },
         body: JSON.stringify(body),
       }),
     );
@@ -56,10 +64,19 @@ describe.skipIf(!server)("auth", () => {
       .map((cookie) => cookie.split(";")[0])
       .join("; ");
 
+  const signIn = (email: string, value = password) =>
+    post("/sign-in/email", { email, password: value });
+
+  /** Open the link in the last email, as its reader would. */
+  const openLink = () =>
+    auth.handler(new Request(/https?:\/\/\S+/.exec(sent.at(-1)!.text)![0]));
+
   async function signUp(email: string) {
     const response = await post("/sign-up/email", { name: "Test", email, password });
     expect(response.status).toBe(200);
-    return { cookie: cookieOf(response), id: (await response.json()).user.id as string };
+    await openLink();
+    const { user } = await response.json();
+    return { cookie: cookieOf(await signIn(email)), id: user.id as string };
   }
 
   const roleOf = async (cookie: string) =>
@@ -77,8 +94,10 @@ describe.skipIf(!server)("auth", () => {
       password,
       role: "admin",
     });
-    if (response.ok) expect(await roleOf(cookieOf(response))).toBe("user");
-    else expect(response.status).toBe(400);
+    if (response.ok) {
+      await openLink();
+      expect(await roleOf(cookieOf(await signIn("sneaky@example.com")))).toBe("user");
+    } else expect(response.status).toBe(400);
   });
 
   it("lets only admins change roles, and applies the change at once", async () => {
@@ -99,12 +118,137 @@ describe.skipIf(!server)("auth", () => {
 
   it("signs in with the right password only, and signs out", async () => {
     await signUp("login@example.com");
-    const attempt = (value: string) =>
-      post("/sign-in/email", { email: "login@example.com", password: value });
-    expect((await attempt("wrong password")).status).toBe(401);
-    const cookie = cookieOf(await attempt(password));
+    expect((await signIn("login@example.com", "wrong password")).status).toBe(401);
+    const cookie = cookieOf(await signIn("login@example.com"));
     expect(await roleOf(cookie)).toBe("user");
     expect((await post("/sign-out", {}, cookie)).status).toBe(200);
     expect(await roleOf(cookie)).toBeUndefined();
+  });
+
+  it("lets only people sign up without an invitation", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret");
+    const verify = vi.fn(async (_: string, init: RequestInit) => {
+      const { response } = JSON.parse(String(init.body));
+      return Response.json({ success: response === "good", action: "sign-up", hostname: "localhost" });
+    });
+    vi.stubGlobal("fetch", verify);
+    vi.spyOn(console, "warn").mockReturnValue();
+    try {
+      const body = { name: "Test", email: "person@example.com", password };
+      const count = sent.length;
+      for (const headers of [{}, { [HUMAN_HEADER]: "bad" }]) {
+        const response = await post("/sign-up/email", body, "", headers);
+        expect(response.status).toBe(403);
+        expect((await response.json()).code).toBe("NOT_HUMAN");
+      }
+      expect(sent).toHaveLength(count);
+      const response = await post("/sign-up/email", body, "", { [HUMAN_HEADER]: "good" });
+      expect(response.status).toBe(200);
+      expect(sent).toHaveLength(count + 1);
+    } finally {
+      vi.stubEnv("TURNSTILE_SITE_KEY", "");
+      vi.stubEnv("TURNSTILE_SECRET_KEY", "");
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  describe("invitations", () => {
+    async function invite(email: string, days = 1) {
+      const token = randomUUID();
+      const { adapter } = await auth.$context;
+      await adapter.create({
+        model: "invite",
+        data: {
+          email,
+          tokenHash: hashToken(token),
+          invitedBy: "admin",
+          createdAt: new Date(),
+          expiresAt: new Date(Date.now() + days * 86_400_000),
+        },
+      });
+      return token;
+    }
+    const accept = (email: string, token?: string) =>
+      post("/sign-up/email", { name: "Test", email, password }, "", {
+        ...(token && { [INVITE_HEADER]: token }),
+      });
+
+    beforeAll(() => void vi.stubEnv("OPEN_SIGN_UP", ""));
+    afterAll(() => void vi.stubEnv("OPEN_SIGN_UP", "true"));
+
+    it("creates a confirmed account, once", async () => {
+      const token = await invite("invited@example.com");
+      const count = sent.length;
+      expect((await accept("Invited@example.com", token)).status).toBe(200);
+      expect(sent).toHaveLength(count);
+      expect(await roleOf(cookieOf(await signIn("invited@example.com")))).toBe("user");
+      expect((await accept("invited@example.com", token)).status).toBe(403);
+    });
+
+    it("refuses everyone else alike, whether or not they have an account", async () => {
+      const other = await invite("someone@example.com");
+      const old = await invite("late@example.com", -1);
+      const refused = async (email: string, token?: string) => {
+        const response = await accept(email, token);
+        expect(response.status).toBe(403);
+        return (await response.json()).code;
+      };
+      const count = sent.length;
+      expect(await refused("invited@example.com")).toBe("INVITE_REQUIRED");
+      expect(await refused("stranger@example.com")).toBe("INVITE_REQUIRED");
+      expect(await refused("invited@example.com", other)).toBe("INVITE_INVALID");
+      expect(await refused("stranger@example.com", other)).toBe("INVITE_INVALID");
+      expect(await refused("late@example.com", old)).toBe("INVITE_INVALID");
+      expect(await refused("stranger@example.com", "made up")).toBe("INVITE_INVALID");
+      expect(sent).toHaveLength(count);
+    });
+  });
+
+  it("asks for a confirmed address, and never repeats the name in an email", async () => {
+    const email = "unconfirmed@example.com";
+    const create = () => post("/sign-up/email", { name: "Buy now http://x.test", email, password });
+    const created = await create();
+    expect(created.headers.getSetCookie()).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({ to: email, subject: "Confirm your email for Synth KB" });
+    const count = sent.length;
+    expect((await signIn(email, "wrong password")).status).toBe(401);
+    expect(sent).toHaveLength(count);
+    expect((await signIn(email)).status).toBe(403);
+    expect(sent).toHaveLength(count + 1);
+
+    const again = await create();
+    expect(again.status).toBe(200);
+    expect(Object.keys(await again.json())).toEqual(Object.keys(await created.json()));
+    expect(sent.at(-1)!.subject).toBe("You already have a Synth KB account");
+    expect(sent.filter(({ to }) => to === email).map(({ text }) => text).join()).not.toContain(
+      "x.test",
+    );
+  });
+
+  it("replaces a forgotten password once and ends every session", async () => {
+    const email = "forgot@example.com";
+    const { cookie } = await signUp(email);
+    const ask = (to: string) =>
+      post("/request-password-reset", { email: to, redirectTo: "/reset-password" });
+    const count = sent.length;
+    const unknown = await ask("nobody@example.com");
+    expect(sent).toHaveLength(count);
+    const known = await ask(email);
+    expect(await known.json()).toEqual(await unknown.json());
+
+    const page = new URL((await openLink()).headers.get("location")!, origin);
+    expect(page.pathname).toBe("/reset-password");
+    const save = () =>
+      post("/reset-password", {
+        newPassword: "a different password",
+        token: page.searchParams.get("token"),
+      });
+    expect((await save()).status).toBe(200);
+    expect((await save()).status).toBe(400);
+    expect(await roleOf(cookie)).toBeUndefined();
+    expect((await signIn(email)).status).toBe(401);
+    expect((await signIn(email, "a different password")).status).toBe(200);
   });
 });

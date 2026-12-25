@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
 
-from synthkb.api import create_app
+from synthkb.api import REQUIRED_SETTINGS, create_app
+from synthkb.auth import current_admin
 from synthkb.extract import ManualPage
+from tokens import SECRET, auth
 
 
 MATHS_PAGES = [
@@ -50,7 +52,27 @@ class FakeExtractor:
 
 
 def client_for(extractor: FakeExtractor) -> TestClient:
-    return TestClient(create_app(lambda: extractor))
+    app = create_app(lambda: extractor)
+    app.dependency_overrides[current_admin] = lambda: None
+    return TestClient(app)
+
+
+def test_health_needs_every_required_setting(monkeypatch) -> None:
+    client = TestClient(create_app(lambda: FakeExtractor(MATHS_SPECS)))
+    for name in REQUIRED_SETTINGS:
+        monkeypatch.setenv(name, "set")
+    assert client.get("/health").status_code == 200
+    monkeypatch.delenv("S3_BUCKET")
+    assert client.get("/health").status_code == 503
+
+
+def test_extract_specs_is_for_admins(monkeypatch) -> None:
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", SECRET)
+    client = TestClient(create_app(lambda: FakeExtractor(MATHS_SPECS)))
+    body = {"pages": MATHS_PAGES}
+    assert client.post("/extract-specs", json=body).status_code == 401
+    response = client.post("/extract-specs", json=body, headers=auth())
+    assert response.status_code == 403
 
 
 def test_extract_specs_returns_validated_item_specs() -> None:

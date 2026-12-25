@@ -1,26 +1,55 @@
 @import "tailwindcss";
 
+/* One light palette for now: panel yellow, printed black, and patch-cable blue
+   for anything you can act on. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: #ffffff;
+  --color-foreground: #17181a;
+  --color-panel: #ffd21f;
+  --color-action: #1d3fd1;
+  --color-action-dark: #122a93;
+  --color-action-pale: #dce3ff;
+  --color-danger: #a82612;
+  --color-danger-dark: #7a1a0a;
+  --color-danger-pale: #fbe5e0;
+  --color-line: #d9dadc;
+  --color-muted: #5a5d63;
+  --color-desk: #e3e4e6;
+  --color-surface: #f3f3f2;
+  /* Borders of controls, on white and on black. */
+  --color-control: #7c8087;
+  --color-control-dark: #8b8f96;
+  /* Between text-sm and text-base. Keeps the line height around it. */
+  --text-label: 0.9375rem;
+  --font-sans: var(--font-archivo), Arial, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@utility heading {
+  font-weight: 700;
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+@layer base {
+  /* Blue does not show on black: set --focus-ring there. */
+  :focus-visible {
+    outline: 3px solid var(--focus-ring, var(--color-action));
+    outline-offset: 3px;
   }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), sans-serif;
+  /* No single word left on the last line. */
+  p {
+    text-wrap: pretty;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  ::placeholder {
+    color: var(--color-muted);
+  }
 }

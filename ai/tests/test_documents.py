@@ -29,6 +29,7 @@ from synthkb.models import (
     Document,
     DocumentStatus,
     IngestionJob,
+    JobKind,
     Item,
     Submission,
 )
@@ -142,9 +143,10 @@ def state(engine, document_id) -> tuple[str, list[tuple[int, int, str]]]:
         return document.status.value, [(c.position, c.page, c.text) for c in chunks]
 
 
-def job(engine) -> IngestionJob:
+def job(engine, kind=JobKind.INGEST) -> IngestionJob:
+    query = select(IngestionJob).where(IngestionJob.kind == kind)
     with Session(engine) as session:
-        return session.scalars(select(IngestionJob).order_by(IngestionJob.id)).all()[-1]
+        return session.scalars(query.order_by(IngestionJob.id)).all()[-1]
 
 
 def make_due(engine) -> None:
@@ -204,6 +206,11 @@ def test_only_admins_see_submissions_and_files(offline, path) -> None:
     assert offline.get(path, headers=auth()).status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/uploads", "/items"])
+def test_lists_need_a_token(offline, path) -> None:
+    assert offline.get(path).status_code == 401
+
+
 # File checks
 
 
@@ -223,6 +230,11 @@ def test_large_files_are_refused(offline, storage, monkeypatch, streamed) -> Non
     assert response.status_code == 413
     assert response.json()["detail"] == {"error": "file_too_large", "max_bytes": 10}
     assert storage.files == {}
+
+
+def test_bad_file_names_are_refused(offline, pdf) -> None:
+    for name in ["a\x00.pdf", "a\n.pdf", "x" * 256]:
+        assert upload(offline, pdf, file_name=name).status_code == 422
 
 
 def test_unsafe_source_links_are_refused(offline, pdf) -> None:
@@ -335,6 +347,48 @@ def test_submissions_are_paged(client, pdf) -> None:
     assert page["next_after"] is None
 
 
+def test_reviewed_submissions_are_listed_newest_first(client, pdf) -> None:
+    ids = []
+    for extra in range(3):
+        ids.append(upload(client, pdf + b"\n" * extra).json()["submission_id"])
+        url = f"/submissions/{ids[-1]}/reject"
+        client.post(url, json={"reason": "blurry"}, headers=auth(**ADMIN))
+    page = listed(client, status="rejected", limit=2)
+    assert [row["id"] for row in page["submissions"]] == ids[:0:-1]
+    page = listed(client, status="rejected", limit=2, after=page["next_after"])
+    assert [row["id"] for row in page["submissions"]] == ids[:1]
+    assert page["next_after"] is None
+
+
+def test_users_follow_their_own_uploads(client, pdf) -> None:
+    first = upload(client, pdf, file_name="maths.pdf").json()
+    second = upload(client, pdf + b"\n", file_name="mäths v2.pdf").json()
+    upload(client, pdf + b"\n\n", headers=auth(sub="user_2"))
+    url = f"/submissions/{first['submission_id']}/reject"
+    client.post(url, json={"reason": "blurry"}, headers=auth(**ADMIN))
+
+    rows = client.get("/uploads", headers=auth()).json()
+    assert [
+        (row["id"], row["document"]["file_name"], row["document"]["status"])
+        for row in rows
+    ] == [
+        (second["submission_id"], "mäths v2.pdf", "pending_review"),
+        (first["submission_id"], "maths.pdf", "rejected"),
+    ]
+    assert [row["reason"] for row in rows] == [None, "blurry"]
+    assert "reviewed_by" not in rows[1]
+
+
+def test_items_are_listed_by_maker_and_name(client, engine) -> None:
+    with Session(engine) as session:
+        for maker, name in [("moog", "DFAM"), ("Make Noise", "Maths"), ("Make Noise", "DPO")]:
+            session.add(Item(maker=maker, name=name, kind="module"))
+        session.commit()
+    rows = client.get("/items", headers=auth()).json()
+    assert [row["name"] for row in rows] == ["DPO", "Maths", "DFAM"]
+    assert set(rows[0]) == {"id", "maker", "name", "kind"}
+
+
 def test_admins_view_the_pdf(client, pdf) -> None:
     document_id = upload(client, pdf).json()["document_id"]
     response = client.get(f"/documents/{document_id}/file", headers=auth(**ADMIN))
@@ -438,7 +492,7 @@ def test_temporary_errors_are_retried_then_fail(client, engine, storage, pdf) ->
         make_due(engine)
     assert (job(engine).status, job(engine).error) == ("failed", "ConnectError: down")
     assert state(engine, document_id) == ("failed", [])
-    assert rerun(client, document_id).status_code == 202
+    assert rerun(client, document_id).json()["status"] == "approved"
     run_next_job(engine, storage, voyage())
     assert state(engine, document_id) == PUBLISHED
 
@@ -486,6 +540,34 @@ def test_two_workers_do_not_take_the_same_job(client, engine, pdf) -> None:
 
     with ThreadPoolExecutor(4) as pool:
         assert sum(result is not None for result in pool.map(claim, range(4))) == 1
+
+
+def test_an_admin_withdraws_a_manual(client, engine, storage, pdf) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    [own] = client.get("/uploads", headers=auth()).json()
+    document_id = own["document"]["id"]
+    url = f"/documents/{document_id}/withdraw"
+    body = {"reason": "The maker asked us to"}
+
+    def withdraw(headers):
+        return client.post(url, json=body, headers=headers)
+
+    admin = auth(**ADMIN)
+    assert withdraw(auth()).status_code == 403
+    assert withdraw(admin).json()["detail"]["error"] == "not_withdrawable"
+    assert approve(client, submission_id).status_code == 200
+    run_next_job(engine, storage, voyage())
+    assert client.post(url, json={"reason": " "}, headers=admin).status_code == 422
+    assert withdraw(admin).json()["status"] == "withdrawn"
+    assert state(engine, document_id) == ("withdrawn", [])
+    assert withdraw(admin).status_code == 409
+    assert rerun(client, document_id).status_code == 409
+
+    [own] = client.get("/uploads", headers=auth()).json()
+    assert (own["document"]["status"], own["reason"]) == ("withdrawn", body["reason"])
+    assert client.get("/catalog").json() == []
+    assert not run_next_job(engine, storage, voyage(), lambda pages: pytest.fail("read"))
+    assert upload(client, pdf).status_code == 201
 
 
 def test_a_document_withdrawn_during_the_job_stays_hidden(
@@ -581,3 +663,15 @@ def test_withdrawn_manuals_are_not_sent_to_a_provider(
         session.commit()
     assert list(fill_embeddings(engine, both())) == []
     assert set(filled(engine)) == {(False, True)}
+
+
+def test_a_new_module_can_have_functions_but_a_synth_cannot(
+    client, engine, pdf
+) -> None:
+    submission_id = upload(client, pdf).json()["submission_id"]
+    new = {**MATHS["new_item"], "functions": ["envelope", "lfo"]}
+    synth = {"new_item": {**new, "kind": "synth"}}
+    assert approve(client, submission_id, synth).status_code == 422
+    assert approve(client, submission_id, {"new_item": new}).status_code == 200
+    with Session(engine) as session:
+        assert session.scalars(select(Item.functions)).one() == ["envelope", "lfo"]

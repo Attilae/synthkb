@@ -11,9 +11,11 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "auth": "1.7.31",
     "better-auth": "^1.7.31",
     "jose": "^6.3.1",
     "next": "16.5.2",
+    "nodemailer": "^10.6.10",
     "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -26,7 +28,6 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "auth": "1.7.31",
     "eslint": "^10",
     "eslint-config-next": "16.5.2",
     "tailwindcss": "4.3.3",

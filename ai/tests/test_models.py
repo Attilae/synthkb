@@ -16,6 +16,7 @@ from synthkb.models import (
     DocumentStatus,
     Item,
     ItemKind,
+    ModuleFunction,
     Request,
     RequestStatus,
     RequestVote,
@@ -30,8 +31,12 @@ TABLES = {
     "chunks",
     "submissions",
     "requests",
+    "research_runs",
     "request_votes",
     "ingestion_jobs",
+    "answers",
+    "expenses",
+    "manual_readings",
 }
 
 
@@ -83,6 +88,32 @@ def assert_rejected(session: Session, constraint: str, *rows: Base) -> None:
     assert error.value.orig.diag.constraint_name == constraint
 
 
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"functions": ["toaster"]}, "ck_items_functions"),
+        ({"functions": ["vca", "vca"]}, "ck_items_two_functions"),
+        ({"functions": ["vca", "lfo", "mixer"]}, "ck_items_two_functions"),
+        (
+            {"kind": ItemKind.SYNTH, "functions": ["vca"]},
+            "ck_items_only_modules_have_functions",
+        ),
+    ],
+)
+def test_only_modules_have_up_to_two_known_functions(
+    session, values, constraint
+) -> None:
+    assert_rejected(session, constraint, make_item(**values))
+
+
+def test_every_function_is_allowed_by_the_migration(session) -> None:
+    session.add_all(
+        make_item(name=function, functions=[function.value])
+        for function in ModuleFunction
+    )
+    session.flush()
+
+
 def test_migrations_match_the_models(migrated) -> None:
     command.check(migrated[1])
 
@@ -109,7 +140,8 @@ def test_downgrade_removes_the_tables_and_upgrade_restores_them(migrated) -> Non
 def test_a_published_manual_round_trips(session: Session) -> None:
     specs = ItemSpecs(hp=Cited(value=20, page=3))
     document = make_document(
-        item=make_item(aliases=["MATHS"], specs=specs.model_dump(mode="json")),
+        item=make_item(aliases=["MATHS"]),
+        extracted_specs=specs.model_dump(mode="json"),
         status=DocumentStatus.PUBLISHED,
         chunks=[
             Chunk(
@@ -126,7 +158,7 @@ def test_a_published_manual_round_trips(session: Session) -> None:
     session.flush()
     session.expire_all()
 
-    assert ItemSpecs.model_validate(document.item.specs) == specs
+    assert ItemSpecs.model_validate(document.extracted_specs) == specs
     assert document.item.aliases == ["MATHS"]
     assert document.submissions[0].status is SubmissionStatus.PENDING_REVIEW
     assert len(document.chunks[0].embedding) == EMBEDDING_DIMENSIONS
@@ -160,11 +192,11 @@ def test_items_are_unique_ignoring_case(session: Session) -> None:
     )
 
 
-def test_verified_specs_must_exist(session: Session) -> None:
+def test_specs_are_never_stored_unverified(session: Session) -> None:
     assert_rejected(
         session,
-        "ck_items_verified_specs_exist",
-        make_item(specs=None, specs_verified_by="admin_1"),
+        "ck_items_specs_are_verified",
+        make_item(specs={}),
     )
 
 

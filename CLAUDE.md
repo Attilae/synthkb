@@ -2,14 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles; its home and admin pages are still placeholders. The Python package has `kb inspect`, Pydantic `ItemSpecs`, `POST /extract-specs`, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, and hybrid search over published chunks. The web app only calls it for the pending count on `/admin`.
+Synth KB is a reviewed knowledge base for synthesizers and Eurorack modules. The web app has accounts with `user` and `admin` roles, public pages to browse items and their specs, an upload page and admin review pages. The Python package has `kb inspect`, Pydantic `ItemSpecs`, spec extraction, and an upload, review and ingestion flow backed by Postgres and a private S3 bucket, hybrid search over published chunks, and cited answers written from what search finds by a LlamaIndex workflow. People can ask questions on the home page and on item pages: three a day without an account, 30 with one.
 
 ## Commands
 
 There is no root-level task runner; run commands from the relevant directory.
 
 ```console
-docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333 (from the root)
+docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333, email inbox (Mailpit) on localhost:8025 (from the root)
 
 # ai/ (Python >=3.11, uv)
 uv sync --locked --dev
@@ -22,6 +22,8 @@ uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
 uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
+uv run --env-file ../.env kb mcp            # read-only MCP tools over stdio
+uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"   # research agent; costs money
 
 # web/ (pnpm; CI uses Node 22)
 pnpm install --frozen-lockfile
@@ -42,15 +44,27 @@ pnpm exec playwright install --only-shell chromium  # in web/, once
 pnpm test:e2e                                       # in web/; builds the app and starts the API, worker and web server
 ```
 
-CI (`.github/workflows/ci.yml`) runs the `ai`, `web`, `integration` and `e2e` jobs on every push to any branch. Lint is not covered, so run it locally.
+CI (`.github/workflows/ci.yml`) runs the `ai`, `web`, `integration`, `images` and `e2e` jobs on every push to any branch. Lint is not covered, so run it locally.
 
 Branches: `develop` is the default. Branch features from it and merge them back; `main` is for releases.
+
+### Deployment
+
+`docs/deployment.md` has the steps. Railway deploys `main` after CI passes, from `.railway/railway.ts`, which describes every service.
+
+- Applying that file deletes what is missing from it. Railway's older `railway.json` format is retired, so don't add one.
+- `ai/Dockerfile` serves both the API and the worker; `web/Dockerfile` keeps `node_modules` because the Better Auth CLI runs migrations before each deploy. `auth` is therefore a normal dependency.
+- `docker/check-images.sh` builds the images and runs them with `compose.images.yml` on Railway's Postgres image. Run it after changing a Dockerfile, a migration command or startup.
+- A new setting goes in `.railway/railway.ts`, both `.env.example` files where it applies, and, if the app cannot work without it, the health check (`REQUIRED_SETTINGS` in `api.py`, `app/api/health/route.ts`). Health checks leave out the database on purpose: Railway restarts what is unhealthy.
+- On SIGTERM the worker finishes its job and exits, so its draining time must be longer than a job.
+- Migrations run while the old version still serves, so they must work with both.
+- The visitor's address comes from `x-real-ip` (`lib/auth.ts`). Without one, everyone shares one sign-in limit.
 
 ### Integration and e2e tests
 
 - `ai/tests/test_integration.py` runs upload, review, the real `kb worker --once` and search in one process against real Postgres and S3. It skips without `TEST_S3_ENDPOINT_URL`.
 - `web/e2e/` runs a browser against the production build, with the API and worker as separate processes (`ai/tests/e2e_services.py`). Steps that have no page yet call the AI service directly with a token from `lib/ai-token.ts`; replace them with page actions as pages are added.
-- Only Voyage and OpenAI are faked, in `ai/tests/fake_embeddings.py`. The real clients run against a mock transport.
+- Only Voyage, OpenAI and OpenRouter are faked, in `ai/tests/fake_embeddings.py` and `fake_openrouter.py`. The real clients run against a mock transport.
 - All settings are in `web/e2e/env.ts`; `.env` is not used. The database is kept between local runs, so e2e tests must use unique names and compare counts with a starting value.
 - Next.js keeps the previous page hidden in the DOM. Find form fields with `field()` from `e2e/helpers.ts`, not `getByLabel`.
 
@@ -60,37 +74,63 @@ Branches: `develop` is the default. Branch features from it and merge them back;
 
 **The local database URL is duplicated.** It is hardcoded in `ai/src/synthkb/__init__.py` and `web/lib/database.ts`, and also appears in `.env.example`. `ai/src/synthkb/database.py` lets the `DATABASE_URL` environment variable override it, and `web/lib/auth.ts` does the same. Tests on both sides read `compose.yml` and `docker/postgres/init.sql` as text and assert on exact strings, so changing the image, credentials or extension setup means updating both projects and their tests together. These tests never connect to Postgres.
 
-`POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (1–80 pages, unique page numbers) and returns `ItemSpecs`. The flow spans several files in `ai/src/synthkb/`:
+`POST /extract-specs` takes `{"pages": [{"page", "text"}]}` (up to `MAX_PAGES`, unique page numbers) and returns `ItemSpecs`. It is for admins and only for trying things out: the worker extracts specs itself, with the same code. The flow spans several files in `ai/src/synthkb/`:
 
 - `specs.py`: the output schema. Scalar fields are wrapped in `Cited` (value plus page number), `cv_ranges` items carry their own `page`, and a field not stated in the manual is null.
 - `extract.py`: request models, the `Extractor` protocol, and `validate_extracted`, which rejects citations to pages that weren't in the request. `cited_pages` special-cases `cv_ranges` by name, so a new list-valued field must be added there or its citations go unchecked.
-- `claude.py`: the production `Extractor`, using Claude structured output. Its system prompt states units and null rules that must stay in step with `specs.py`. The model comes from `ANTHROPIC_MODEL`, with a default that is duplicated in `.env.example`.
-- `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in Claude. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The Anthropic SDK validates against `ItemSpecs` itself, so malformed output from Claude surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
+- `openrouter.py`: the production `Extractor`, using strict JSON output through OpenRouter. Its system prompt states units and null rules that must stay in step with `specs.py`. `OPENROUTER_MODELS` lists models in the order they are tried, with a default that is duplicated in `.env.example`. Requests only go to providers that support the schema and do not collect data; keep both settings.
+- `api.py`: `create_app(get_extractor)` injects the extractor; `main.py` wires in OpenRouter. Errors are 504 `timeout`, 502 `provider_failed` and 422 `invalid_specs`. The extractor validates against `ItemSpecs` itself, so malformed output surfaces as 502; with the real extractor, 422 `invalid_specs` means a bad page citation.
 
-Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `ANTHROPIC_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
+Extract tests inject a fake extractor through `create_app`. They do not call the API and do not need `OPENROUTER_API_KEY`. The key is checked per request, not at startup, so a server without it starts normally and then returns a plain 500 on every extraction.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes` and `ingestion_jobs`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+`ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-- Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+
+- Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
 - Statuses are text plus a CHECK constraint. Autogenerate does not notice a changed status list or any other CHECK, so write those migrations by hand.
 - `items.specs` holds a dumped `ItemSpecs`, and `ItemKind` must match its `kind` values.
-- `Request.votes` is counted from `request_votes` when loaded; there is no stored total. Merging a duplicate request does not move its votes, so the merge code must do that and skip users who voted on both.
+- `Request.votes` is counted from `request_votes` when loaded; there is no stored total.
 - `chunks.embedding` holds Voyage vectors and `chunks.openai_embedding` OpenAI ones. The two can't be compared, so never query one column with the other provider's vector. Both are fixed at 1024 dimensions; another size needs a migration and re-embedding.
 
 Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftest.py`) run only when `TEST_DATABASE_URL` is set (CI sets it). They create and drop their own temporary database on that server.
 
 ### Upload and ingestion
 
-`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. Admins review with `GET /submissions` (pending by default, oldest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private.
+`POST /documents` (raw PDF body, details in the query string) → `pending_review` → `POST /submissions/{id}/approve` or `/reject` → `kb worker` → `published`. `POST /documents/{id}/ingest` reruns a failed or published document. `POST /documents/{id}/withdraw` takes an approved one offline for good: it deletes the chunks, keeps the file, and puts the reason on the submission. Admins review with `GET /submissions` (pending by default and oldest first, reviewed ones newest first, paged with `after`) and `GET /documents/{id}/file`, which proxies the PDF so the bucket stays private. Any signed-in user can call `GET /uploads` (their own submissions, without the reviewer) and `GET /items`.
 
-- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together. `/extract-specs` does not check it yet.
+- `auth.py`: every route here needs an HS256 token signed with `AUTH_TOKEN_SECRET`, carrying `sub`, `role` (`user` or `admin`), `exp` and `aud: synthkb-ai`. `web/lib/ai-token.ts` signs it, so change the two together.
 - `documents.py`: the body is streamed rather than multipart so the size limit applies while it arrives. Files are stored under their SHA-256 (`storage.py`), so there is no storage column, and deleting a stored file must first check that no other document row has the same hash.
 - `parse.py`: PDFs are hostile input, so pypdf runs in a child process with no environment variables, a timeout and, on Linux, a memory limit. Don't parse uploads in the API or worker process.
 - `jobs.py`: approval and job creation share a transaction. A partial unique index allows one active job per document. Workers claim jobs with `SKIP LOCKED` and a lease; `attempts` is the fencing value that stops a worker whose lease expired from writing. `publish` replaces all chunks in one transaction, so reruns are safe, and a published document stays searchable during a rerun.
+- `ingestion_jobs.kind` separates publishing (`ingest`) from spec extraction (`specs`), with one active job per document and kind. Publishing queues the extraction in the same transaction, so a failing model never holds back a manual. Without `OPENROUTER_API_KEY` the worker leaves those jobs waiting.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
+
+### Filling in the forms
+
+`details.py` suggests the maker, name, kind, functions, revision, language, link and rights note of a PDF, for the upload form and the review form.
+
+- `POST /documents/details` reads a file when it is attached, before it is uploaded, and does not keep it. `POST /documents/{id}/details` is for admins. Both return what is saved in `manual_readings` under the file's SHA-256, so a file is normally paid for once. The review form reads the PDF itself if nothing was saved.
+- Only suggestions: they never go to `documents` or `items` without a person sending the form. The forms must not overwrite what someone typed.
+- The revision, link and rights note are dropped unless they are printed in the pages that were read. The maker and name are not checked, because they are often only a logo.
+- Only the first 6 and last 2 pages are parsed, one file at a time in the API, in the same limited child process as in the worker. That is why the API may use 3 GB on Railway.
+- Users get 30 readings in 24 hours, failed ones included; admins have no limit of their own. `DAILY_LIMIT_USD` counts them all.
+- Don't list the known makers in the prompt: the model then picks one of them for other makers' manuals. `known_maker` matches the spelling afterwards.
+
+### Specs and item pages
+
+`catalog.py` holds both the public catalog and the admin review of extracted specs.
+
+- A model's draft goes to `documents.extracted_specs`. `items.specs` only ever holds specs an admin confirmed; a CHECK requires `specs`, `specs_verified_by` and `specs_document_id` together. Never write a draft to `items`.
+- `GET /catalog` and `GET /catalog/{id}` need no token, because visitors may browse. They must only show items with a published document, and never user ids. Specs disappear when the manual they cite is no longer published.
+- Admins edit `items.aliases` on the item page. Saving also fulfils requests made under a new alias. Two items may share an alias.
+- `items.functions` holds what a module does: up to two `ModuleFunction` values, the main one first, and never for other kinds. Admins set them on the review form and the item page; `details.py` only suggests them. A new function goes in `models.py`, a migration (the CHECK is not autogenerated) and `web/lib/functions.ts`. The list is our own; it is not copied from ModularGrid.
+- `pictures.py` finds pictures of the product for an admin to choose from, on the review form or the item page. It renders pages with pdfium, blanks the text and offers what is left in one piece, in the same limited child process as `parse.py`. The browser only sends a page and a box, and the picture is cut from the stored PDF again, so nothing else can become one. Like specs, a picture disappears when its manual is no longer published. Nothing is chosen in advance: a picture is part of someone's manual.
+- Page numbers in specs count PDF pages of `specs_document_id`, not printed page numbers.
+- `web/lib/specs.ts` mirrors `ItemSpecs` without `maker`, `name` and `kind`, which belong to the item. A new spec field must be added there, in `specFields`, and in `specs.py`.
 
 ### Search
 
@@ -101,7 +141,73 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
+- `evals/compare_search.py` compares keyword, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
+
+### Answers
+
+`POST /answers` (`answers.py`, users and visitors) finds sources, asks a model through OpenRouter, checks the draft and saves it. `GET /answers/{id}` shows it to its asker only, so a reload costs nothing.
+
+- `AnswerWorkflow` in `answers.py` is a LlamaIndex workflow: find, write, verify, and back to write once if the draft is refused. Only an error while finding sources is raised; `Written` carries every other result, with its cost.
+- `retrieval.py` wraps search as a LlamaIndex retriever and reranking as a node postprocessor. Don't use LlamaIndex's own Postgres store: it needs SQLAlchemy below 2.1 and its own table, and would not go through `published_chunks()`.
+- `chat_model` in `openrouter.py` is LlamaIndex's client for OpenRouter. Keep `max_retries=0`: the default repeats failed calls three times, which nobody reserved. `test_the_request_is_private_strict_and_names_every_model` compares the whole request, so new defaults of LlamaIndex show up there.
+- Only answers use LlamaIndex. Specs and details call OpenRouter with httpx, and share `routing` and `response_format` with it.
+- The model returns a draft with source numbers and quotes. `check` refuses it unless every quote is in the source it names and every number is in a cited source or the question, with the same unit (`UNITS`). A refused draft goes back to the model once with the problems, then the request fails with `answer_failed`. Never show a draft that `check` did not pass.
+- Sources are published chunks plus `items.specs`, never `documents.extracted_specs`. Items named in the question are searched first.
+- Real quotes can still be used to argue "no" from silence, which `check` cannot see. So the model must first classify its `evidence`, and only `stated` becomes an answer.
+- `rerank.py` lets Voyage `rerank-3-lite` pick the passages from 100 search results. If it fails, the order of search is kept. The few passages from other manuals next to a named item are not reranked on purpose: the reranker prefers another product's page that has the fact, and the model then mixed the products up.
+- `names.py` recognises item names. A misspelled one only counts when no name in the question is spelled right; then the search uses the right spelling, all manuals are searched as well, and the model is told it is a guess. Digits must match, so mk3 is never taken for mk4. `closeItems` in `web/lib/catalog.ts` does the same for the home page.
+- "Not in the manuals" is a saved result (`not_found`), not an error. No sources means no model call.
+- `reserve_question` counts a question before it costs anything, under an advisory lock per user. The limit is 30 in any 24 hours; failed ones do not count, up to 60 attempts. The web app repeats the number in `lib/answers.ts`.
+- Visitors without an account send a token with the role `visitor`. Only `CurrentAsker` accepts it, on the three routes for answers. Never add it to `User.role`: that would open every other route. `test_a_visitor_token_opens_nothing_else` tries them all.
+- A visitor gets 3 questions and 6 attempts in 24 hours, and one network address 10 attempts (`visitor_limit`, `visitor_busy`). All visitors share `VISITOR_LIMIT_USD` inside `DAILY_LIMIT_USD`, so they cannot use up the answers of accounts.
+- `answers.visitor_address` is a keyed hash. The worker erases it after a day (`forget_addresses`).
+- When a quoted manual is withdrawn, old answers that cite it turn into `withdrawn` and lose their text.
+- `cited_chunk_ids` can point to chunks that a rerun has replaced; the saved quotes and pages are what is shown.
+- `spending.py` limits what models may cost in any 24 hours for all users together (`DAILY_LIMIT_USD`, default 1). `reserve` saves the expected cost before a call and `settle` corrects it, so every new paid call needs both. At the limit, questions get 503 `spending_limit` and spec extraction waits. `/extract-specs` and embeddings are not counted.
+- `usage.py` adds up `expenses` and `answers` for `/review/usage`, and `web/lib/usage.ts` mirrors its response. It returns totals only: never question texts or who asked. Days are in UTC. A new `ExpenseKind` needs a name and a colour in `app/review/usage/page.tsx`.
+- Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
+- `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
+
+### MCP server and rack check
+
+`kb mcp` (`mcp_server.py`) serves `find_items`, `get_specs`, `search_manuals` and `check_rack` over stdio. `rack.py` holds the arithmetic and knows nothing about MCP.
+
+- There is no sign-in: it runs on the computer of someone who has the database settings. Don't serve it over HTTP without adding one.
+- Its connection is read-only in Postgres, so a tool that writes fails. `test_tools_cannot_write` proves it.
+- Nothing may print to stdout, which carries the protocol. Logs go to stderr.
+- `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
+- `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
+- Searches embed the question, which costs money and is not counted, like `GET /search`.
+
+### Research agent
+
+`research.py` is a LangGraph graph (`agent`, `tools`, `approve`) for questions that take several steps. `kb research` runs it with the state in memory, and `research_runs.py` for the web app with the state in Postgres.
+
+- `answers.py` stays a fixed LlamaIndex workflow. Don't move it into the agent.
+- A spec that is not in `items.specs` needs `propose_spec`: code checks the quote, number and unit, then `interrupt()` asks a person. Approved values live in the state of that run and are never written to `items`.
+- LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
+- `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
+- Limits of a case or supply must be numbers in the question (`check_limits`).
+- Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
+- Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
+- Keep the state plain data, because the Postgres checkpointer saves it. That creates its own tables (`checkpoint*`), which our migrations must not touch. `migrations/env.py` sets them up after every upgrade.
+- `research_runs` holds what the page shows. A run works in a thread pool of the API, and `durability="sync"` saves each step before the next one costs money. The saved steps are deleted with the result, or after a week by the worker (`forget_runs`).
+- `attempt` is the fencing value: whoever goes on with a run raises it, and `save` refuses writes with an older one. A run that is `running` but untouched for `STALE` has lost its process. It counts as `paused` and can go on.
+- A run that stops by itself can go on `MAX_CONTINUES` times, because a failed call may have cost money. One run per person at a time is a partial unique index.
+- `/research` polls while a run is working. `web/lib/research.ts` mirrors the responses and error codes. Nothing is chosen in advance in the approval form.
+- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
+
+### Requests
+
+`request_routes.py` has the routes for requesting missing manuals, voting and the admin review; `requests.py` has the matching that `jobs.py` also uses.
+
+- `GET /requests` is public and never says who asked or voted. Everything else needs a token. Users can add 10 requests in 24 hours; voting is not limited.
+- `match_key` decides what is the same product: letters, digits and `+` only, so "0-Coast" equals "0coast" but Tracker+ is not Tracker. The expression is in the generated column in `models.py` and in `requests.py`; change both, with a migration.
+- Every write to requests or votes, and `publish` in the worker, first takes the lock in `lock_requests`. That is what keeps merging, voting and publishing apart, so new writes must take it too.
+- Publishing a manual fulfils the requests that match its item's name or aliases, declined ones included. An admin links requests with other wording by hand. A withdrawn manual can be requested again.
+- Merging moves the votes, once per user, and `merged_into` is always one step long.
+- `notices.py` emails voters from the worker. A vote on a fulfilled request without `notified_at` is due, so there is no queue to fill. It reads Better Auth's `user` table, which may not exist yet, and only writes to people with a confirmed address. It gives up after 5 attempts or 7 days.
 
 `docker/postgres/init.sql` runs only when the `pgdata` volume is first created. Edits to it don't reach an existing database unless the volume is recreated (`docker compose down -v`, which deletes local data).
 
@@ -115,8 +221,33 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 - Env vars live in `web/.env` (copy `web/.env.example`). It is separate from the root `.env`, and `AUTH_TOKEN_SECRET` must be the same in both.
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
+- Email goes out over plain SMTP: `lib/email.ts` for accounts and `ai/src/synthkb/mail.py` for voters, both with `SMTP_URL` and `EMAIL_FROM`. Without them, development uses Mailpit and production fails to send. The worker needs `WEB_URL` too, and sends nothing if one is missing.
+- Sign-up needs an invitation unless `OPEN_SIGN_UP=true`. `lib/invite-plugin.ts` holds the rules and table, `lib/invites.ts` what `/review/people` does. A valid token proves the address, so those accounts start confirmed. Only the token's hash is stored.
+- `lib/turnstile.ts` checks visitors' questions and open sign-ups with Cloudflare Turnstile, and refuses when in doubt. Without both keys the question box asks visitors to sign in, and sign-up has no such check. `web/e2e/turnstile.mjs` stands in for Cloudflare.
+- `lib/asker.ts` knows who is asking: the account, or the signed `visitor` cookie. Answers stay with the visitor after signing in, because moving them would reset the count, so read them through `fetchAnswer`. Use `AskBox`, not `AskForm`, on pages.
+- `lib/next-path.ts` lists the pages people may return to after signing in; add new ones there. `lib/return-to.ts` keeps the page and the question in the browser. Never put a question in a link or an email.
+- The quote in `app/answers/[id]/evidence.tsx` is one element that CSS moves to the side on wide screens. Don't add a second copy for phones: screen readers would read both.
+- `/privacy` says what is saved. Change it together with what is saved.
+- `web/e2e` runs invite-only, with a second server on port 3101 for open sign-up.
+- People must confirm their address before they can sign in, and signing in sends a new link. Sign-up and password reset give the same answer whether or not an account exists; keep it that way. Never put a name from the sign-up form in an email.
 - Read the session through `lib/session.ts` (`getCurrentUser`, `requireUser`, `requireAdmin`), below a `<Suspense>` boundary: with Cache Components a session read outside one fails the build. Check it in every page, action and route handler. Sessions are deliberately not cached, so role changes and bans apply at once.
-- `lib/ai-service.ts` (`aiFetch`) is the only way to call the AI service. It signs a 60-second token for the current user.
+- `lib/ai-service.ts` is the only way to call the AI service. It signs a 60-second token for the current user. Use `aiGet` or `tryAiFetch` rather than catching errors from `aiFetch`: Next.js cancels fetches with an error while prefetching, and that must be rethrown or it looks like an outage.
+- `lib/answers.ts` mirrors the responses of `answers.py`, and `lib/requests.ts` those of `request_routes.py`. Don't give form fields a fixed `id`: the hidden previous page can hold the same one, so use `useId`.
+- `lib/uploads.ts` mirrors the response shapes and error codes of `ai/src/synthkb/documents.py`, so change the two together.
+- Uploads go through the route handlers in `app/api/uploads`, which stream the body with `lib/send-pdf.ts`; Server Actions buffer it and stop at 1 MB. Requiring `Content-Type: application/pdf` in `lib/send-pdf.ts` is also the CSRF protection, so don't loosen it.
+- `/review` keeps its tab and selected upload in the query string. Its Server Actions check `requireAdmin` themselves, and the PDF frame uses `app/api/documents/[id]/file`, which answers 404 to anyone but an admin.
+- `useDraft` in `lib/draft-store.ts` keeps unsaved spec corrections for as long as the tab is open. A draft only counts for the values it was made from.
+- On phones, `ReviewList` shows only the current entry, which it finds by `aria-current="true"`, and `PdfFrame` leaves the PDF out. Hiding it with CSS is not enough: browsers load it anyway.
+- The address of the site is only known at runtime, so use `siteUrl` after a request-time call (`app/robots.ts`, `app/sitemap.ts`, item pages), never in static metadata. New private pages go in the list in `app/robots.ts`, new public ones in `app/sitemap.ts`.
+- `lib/share-picture.tsx` draws the pictures for shared links, with the fonts in `assets/` (the Dockerfile copies them) and its own copy of the colours. Only checked specs may appear there.
+- Items in a list are shown with `ItemCard`, from `GET /catalog` (`pickItems` when only the ids are known). `ItemPicture` draws a panel or a keyboard for items without a picture. `/items/[id]/photo` is the picture from the manual, `/items/[id]/picture` the one for shared links.
+- Links on a line of their own use `tapLinkClass`, which gives them 44 px on touch screens without moving anything.
+- `htmlLimitedBots` in `next.config.ts` adds Googlebot to the list of Next.js, because Google ignores a canonical address outside the head.
+- People can fill in a form before React loads, which fires no change event. Read values from the form on submit instead of relying only on state.
+- The site is light only. Colours are named tokens in `app/globals.css`; shared control classes are in `components/styles.ts`.
+- On yellow, use `strongInputClass`: the grey field border is too faint there. On black, set `--focus-ring` to a colour that shows, as the review bar does.
+- Nothing may move while a page loads: a `<Suspense>` fallback must be as tall as what replaces it, and `AskPlaceholder` as tall as `AskForm`. `e2e/pages.spec.ts` measures this on a phone. The phone menu is a popover in the header, which stays when the page changes, so links in it must close it.
+- `app/not-found.tsx` is sent with every page, so keep client components out of it. `app/global-error.tsx` replaces the layout, so it loads its own font and styles.
 
 - `next.config.ts` enables `cacheComponents` and `partialPrefetching`, which change how rendering, caching and prefetching behave. Check the bundled docs before adding data fetching or dynamic routes.
 - Tailwind v4 runs through the `@tailwindcss/turbopack` loader rule in `next.config.ts`, not PostCSS. Theme tokens live in `app/globals.css` (`@theme inline`); there is no Tailwind config file.

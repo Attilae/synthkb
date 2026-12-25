@@ -9,15 +9,23 @@ import json
 import resource
 import subprocess
 import sys
+import threading
 
 from pypdf import PdfReader
 
-from synthkb.extract import ManualPage
+from synthkb.extract import MAX_PAGES, ManualPage
 
-MAX_PAGES = 1000
 MAX_CHARACTERS = 5_000_000
 TIMEOUT_SECONDS = 120
 MEMORY_BYTES = 2 * 1024**3
+# The title, version and copyright are nearly always on these pages.
+FIRST_PAGES = 6
+LAST_PAGES = 2
+ENDS_ONLY = "--ends-only"
+
+# One file at a time in the API: a hostile one can take a lot of memory, and the API
+# has to survive it.
+parsing = threading.Lock()
 
 
 class ParseError(Exception):
@@ -29,7 +37,8 @@ def clean(text: str) -> str:
     return text.replace("\x00", "").encode("utf-8", "ignore").decode().strip()
 
 
-def read_pages(data: bytes) -> list[dict[str, object]]:
+def read_pages(data: bytes, ends_only: bool = False) -> list[dict[str, object]]:
+    """With `ends_only`, just the first and last pages, and a scan is no error."""
     try:
         reader = PdfReader(io.BytesIO(data))
         total = len(reader.pages)
@@ -37,8 +46,10 @@ def read_pages(data: bytes) -> list[dict[str, object]]:
             raise ParseError(f"PDF has {total} pages; the limit is {MAX_PAGES}")
         pages: list[dict[str, object]] = []
         characters = 0
-        for number, page in enumerate(reader.pages, start=1):
-            text = clean(page.extract_text() or "")
+        for number in range(1, total + 1):
+            if ends_only and FIRST_PAGES < number <= total - LAST_PAGES:
+                continue
+            text = clean(reader.pages[number - 1].extract_text() or "")
             characters += len(text)
             if characters > MAX_CHARACTERS:
                 raise ParseError("PDF contains too much text")
@@ -48,15 +59,20 @@ def read_pages(data: bytes) -> list[dict[str, object]]:
         raise
     except Exception as exc:
         raise ParseError(f"PDF could not be read: {type(exc).__name__}") from exc
-    if not pages:
+    if not pages and not ends_only:
         raise ParseError("PDF has no extractable text; it may need OCR")
     return pages
 
 
-def parse_pdf(data: bytes, timeout: float = TIMEOUT_SECONDS) -> list[ManualPage]:
+def parse_pdf(
+    data: bytes, timeout: float = TIMEOUT_SECONDS, ends_only: bool = False
+) -> list[ManualPage]:
+    command = [sys.executable, "-I", "-m", "synthkb.parse"]
+    if ends_only:
+        command.append(ENDS_ONLY)
     try:
         child = subprocess.run(
-            [sys.executable, "-I", "-m", "synthkb.parse"],
+            command,
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -77,7 +93,8 @@ def main() -> None:
     if sys.platform == "linux":  # macOS does not enforce this limit
         resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
     try:
-        result: dict[str, object] = {"pages": read_pages(sys.stdin.buffer.read())}
+        pages = read_pages(sys.stdin.buffer.read(), ENDS_ONLY in sys.argv[1:])
+        result: dict[str, object] = {"pages": pages}
     except ParseError as exc:
         result = {"error": str(exc)}
     sys.stdout.write(json.dumps(result))
