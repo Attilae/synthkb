@@ -1,39 +1,77 @@
 # Synth KB
 
-A reviewed knowledge base for synthesizers and Eurorack modules.
+Ask a question about a synthesizer or Eurorack module, and get an answer that shows the manual page and the exact quote that prove it. If the manuals don't say, it tells you so.
 
-| Path | What it is |
-|---|---|
-| `web/` | Next.js app |
-| `ai/` | Python service, managed with uv |
-| `compose.yml` | Postgres 17 with pgvector, S3-compatible storage, and an inbox that catches every email |
+[Magyar nyelvű esettanulmány](docs/case-study.hu.md)
 
-The passwords in `compose.yml` are for these local services only.
+**Built with** Next.js, TypeScript, Python, FastAPI, LlamaIndex, PostgreSQL with pgvector, MCP, Docker and GitHub Actions.
 
-```console
-docker compose up -d
-cd ai && uv run alembic upgrade head
-cd ai && uv run pytest
-cd ai && uv run kb inspect ../manuals/modules/make-noise_maths.pdf
-cd ai && uv run --env-file ../.env uvicorn synthkb.main:app --reload
-cd ai && uv run --env-file ../.env kb worker
-cd web && pnpm test
-cd web && pnpm exec auth migrate
-cd web && pnpm exec auth create-admin --email you@example.com
-cd web && pnpm dev
+## The problem
+
+Facts about music hardware are spread over hundreds of PDF manuals. A chatbot answers from memory, and a wrong answer looks just like a right one. That matters when someone adds up the current their modules draw from a power supply.
+
+Plain vector search is not enough either. Product names are short and alike (mk3 and mk4), specs sit in tables, and vector search always returns something, even when no manual has the answer.
+
+## The approach
+
+**The model suggests, code checks, and a person decides what gets published.**
+
+```mermaid
+flowchart LR
+    U([User]) -->|uploads a PDF| R{Admin review}
+    R -->|approved| W[Worker: parse, chunk, embed]
+    W --> P[(Postgres + pgvector)]
+    W -->|draft specs| S{Admin review}
+    S -->|confirmed| P
+    P --> A[Answers, checked by code]
+    P --> M[MCP tools and rack check]
 ```
 
-Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Signed-in users can ask questions, up to 30 a day: answers are written through OpenRouter from published manuals and checked specs only, and every statement shows its quote and page. They can also request missing manuals and vote at `/requests`; admins review those at `/review/requests`. Embeddings come from Voyage, with OpenAI as an optional fallback; Voyage also reranks the passages that answers are written from. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
+| Decision | Why |
+|---|---|
+| Code checks every quote and number before an answer is shown | A prompt can ask a model to be honest, but cannot enforce it |
+| A fixed workflow for answers, not an agent | The steps are always the same, so it is cheaper, faster and easier to test |
+| One Postgres database for vectors, full text, permissions and jobs | A withdrawn manual disappears from search at once, because it is one SQL statement |
+| Extracted specs stay drafts until an admin confirms them | A wrong power figure is worse than a missing one |
+| Arithmetic is plain Python | `check_rack` says `unknown` when a value is missing, and never counts it as zero |
+| Uploaded PDFs are read in a separate, limited process without credentials | They are files from strangers |
 
-The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. Creating an account takes an invitation, which admins send at `/review/people`. With `OPEN_SIGN_UP=true` in `web/.env` anyone can sign up, after confirming their email address. Visitors can ask three questions a day without an account when the two `TURNSTILE_` keys are set; the example file has test keys. New accounts get the `user` role.
+## Results
 
-Answers and spec extraction stop when they have cost `DAILY_LIMIT_USD` in 24 hours, for all users together; the review pages show the total. Admins can withdraw a published manual from `/review`.
+On 45 questions about eight manuals, asked three times each:
 
-Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): links to confirm an address or choose a new password from the web app, and news about requested manuals from the worker. Locally nothing leaves the computer; read it at http://localhost:8025.
+| | Result |
+|---|---|
+| Answerable questions answered right | 90 of 90 |
+| Unanswerable questions refused | 45 of 45 |
+| Median time to write an answer, without search | 1.0 s |
+| Average model cost per answer | $0.00012 |
 
-`DATABASE_URL` for the local database is in `.env.example`. CI runs all tests on every push to any branch.
+These questions were also used to tune the prompt, so the result is not proof of how it does on new ones. A held-out test set is the next step. [How answers are written](#how-answers-are-written) compares the models and the version without a framework.
 
-[docs/deployment.md](docs/deployment.md) explains how to put it online. `docker/check-images.sh` builds the production images and checks that they start.
+## What went wrong, and what fixed it
+
+- **True quotes, false conclusion.** The model quoted a manual correctly and then argued "no" because the manual didn't mention something. No quote check can see that. Now the model must first say whether a source states the answer, and only then is it shown.
+- **The right number with the wrong unit.** "20 mm" could be backed by a source that says "20HP". The check now compares units too.
+- **The right page was too far down.** Search often left it past the 30th place. A reranker now picks the passages from 100 results.
+- **The reranker mixed up products.** It preferred another product's page if that page had the fact. Passages from other manuals are therefore kept out of reranking when the question names a product.
+
+## Cost, privacy and security
+
+- All model calls for answers and specs share a daily spending limit, which is reserved before each call. Admins see the cost per day.
+- Requests to language models only go to providers that do not collect the data. Embeddings and reranking use Voyage directly, which that rule does not cover.
+- Visitors' network addresses are stored as a keyed hash and erased after a day.
+- Text from manuals is marked as data in the prompt, and code checks what comes back.
+- Manuals are copyrighted, so the files stay private. Answers show short quotes with their page.
+
+## Limits
+
+- It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
+- Scanned manuals are not supported, because there is no OCR.
+- There are no automated prompt injection tests yet.
+- Evaluations cost money, so they are run by hand and not in CI.
+
+Next: a research agent that uses the MCP tools and asks a person before it assumes anything, tracing with Langfuse, and a held-out test set.
 
 ## How answers are written
 
@@ -93,6 +131,41 @@ claude mcp add synthkb -- uv run --directory "$PWD/ai" --env-file "$PWD/.env" kb
 Run that in the root of the repository, then ask: "Do two Maths and a Morphagene fit in 84 HP, and is 500 mA at +12V enough?" `VOYAGE_API_KEY` is optional here; without it, search only matches words.
 
 The assistant picks the modules, and code does the arithmetic. `check_rack` never takes a missing value for zero: it answers `unknown` and names the modules whose manuals do not give it.
+
+## Run it locally
+
+| Path | What it is |
+|---|---|
+| `web/` | Next.js app |
+| `ai/` | Python service, managed with uv |
+| `compose.yml` | Postgres 17 with pgvector, S3-compatible storage, and an inbox that catches every email |
+
+The passwords in `compose.yml` are for these local services only.
+
+```console
+docker compose up -d
+cd ai && uv run alembic upgrade head
+cd ai && uv run pytest
+cd ai && uv run kb inspect ../manuals/modules/make-noise_maths.pdf
+cd ai && uv run --env-file ../.env uvicorn synthkb.main:app --reload
+cd ai && uv run --env-file ../.env kb worker
+cd web && pnpm test
+cd web && pnpm exec auth migrate
+cd web && pnpm exec auth create-admin --email you@example.com
+cd web && pnpm dev
+```
+
+Uploaded manuals go to a private bucket and wait for an admin. People send them at `/upload`, and admins approve or reject them at `/review`; `kb worker` then parses, chunks, embeds and publishes the approved ones. It then extracts their specs through OpenRouter, and an admin checks those at `/review/specs` before they appear on the item page. Anyone can browse items without an account. Signed-in users can ask questions, up to 30 a day: answers are written through OpenRouter from published manuals and checked specs only, and every statement shows its quote and page. They can also request missing manuals and vote at `/requests`; admins review those at `/review/requests`. Embeddings come from Voyage, with OpenAI as an optional fallback; Voyage also reranks the passages that answers are written from. Copy `.env.example` to `.env` and fill in the blank values to run the server and worker.
+
+The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. Creating an account takes an invitation, which admins send at `/review/people`. With `OPEN_SIGN_UP=true` in `web/.env` anyone can sign up, after confirming their email address. Visitors can ask three questions a day without an account when the two `TURNSTILE_` keys are set; the example file has test keys. New accounts get the `user` role.
+
+Answers and spec extraction stop when they have cost `DAILY_LIMIT_USD` in 24 hours, for all users together; the review pages show the total. Admins can withdraw a published manual from `/review`.
+
+Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): links to confirm an address or choose a new password from the web app, and news about requested manuals from the worker. Locally nothing leaves the computer; read it at http://localhost:8025.
+
+`DATABASE_URL` for the local database is in `.env.example`. CI runs all tests on every push to any branch.
+
+[docs/deployment.md](docs/deployment.md) explains how to put it online. `docker/check-images.sh` builds the production images and checks that they start.
 
 ## Integration and end-to-end tests
 
