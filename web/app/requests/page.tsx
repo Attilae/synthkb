@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { cardGridClass, ItemCard } from "@/components/item-card";
 import { linkClass, tapLinkClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
+import { type CatalogItem, pickItems } from "@/lib/catalog";
 import { signInPath } from "@/lib/next-path";
 import { type RequestBoard, requestTitle } from "@/lib/requests";
 import { getCurrentUser } from "@/lib/session";
@@ -85,7 +87,12 @@ async function Board({ searchParams }: Pick<PageProps<"/requests">, "searchParam
   }
   const { active, total, closed } = board;
   // Admins get every declined request, for the review page.
-  const mine = closed.filter(({ status, voted }) => status === "fulfilled" || voted);
+  const published = closed.filter(({ status }) => status === "fulfilled");
+  const declined = closed.filter(({ status, voted }) => status === "declined" && voted);
+  const items = published.length
+    ? pickItems(await aiGet<CatalogItem[]>(null, "/catalog"), published.map(({ item_id }) => item_id!))
+    : [];
+  const votedFor = new Set(published.filter(({ voted }) => voted).map(({ item_id }) => item_id));
   return (
     <>
       <section aria-label="Requests" className="mx-auto w-full max-w-[1400px] px-6 py-6">
@@ -126,29 +133,31 @@ async function Board({ searchParams }: Pick<PageProps<"/requests">, "searchParam
           </nav>
         )}
       </section>
-      {mine.length > 0 && (
+      {items.length + declined.length > 0 && (
         <section aria-labelledby="closed" className="mt-auto bg-surface">
           <div className="mx-auto w-full max-w-[1400px] px-6 py-8">
             <h2 id="closed" className="heading text-2xl">
               Recently answered
             </h2>
-            <ul className="mt-3 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
-              {mine.map((request) => (
-                <li key={request.id} className="border-t border-line py-3 wrap-anywhere">
-                  <h3 className="text-lg font-bold">{requestTitle(request)}</h3>
-                  {request.status === "fulfilled" ? (
-                    <p>
-                      <Link href={`/items/${request.item_id}`} className={linkClass}>
-                        Published, open it
-                      </Link>
-                      {request.voted && ". You voted for it."}
-                    </p>
-                  ) : (
+            {items.length > 0 && (
+              <ul className={`mt-4 ${cardGridClass}`}>
+                {items.map((item) => (
+                  <li key={item.id}>
+                    <ItemCard item={item} note={votedFor.has(item.id) && "You voted for it."} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {declined.length > 0 && (
+              <ul className="mt-5 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+                {declined.map((request) => (
+                  <li key={request.id} className="border-t border-line py-3 wrap-anywhere">
+                    <h3 className="text-lg font-bold">{requestTitle(request)}</h3>
                     <p>Declined: {request.reason}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
       )}

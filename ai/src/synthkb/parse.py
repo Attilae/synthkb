@@ -9,6 +9,7 @@ import json
 import resource
 import subprocess
 import sys
+import threading
 
 from pypdf import PdfReader
 
@@ -21,6 +22,10 @@ MEMORY_BYTES = 2 * 1024**3
 FIRST_PAGES = 6
 LAST_PAGES = 2
 ENDS_ONLY = "--ends-only"
+
+# One file at a time in the API: a hostile one can take a lot of memory, and the API
+# has to survive it.
+parsing = threading.Lock()
 
 
 class ParseError(Exception):

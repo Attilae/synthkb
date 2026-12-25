@@ -57,20 +57,24 @@ test("voltages read naturally", () => {
 
 test("items are found by maker, name and alias, ignoring punctuation", () => {
   const item = (id: number, maker: string, name: string, kind: CatalogItem["kind"]) => ({
-    id, maker, name, kind, hp: null, aliases: id === 1 ? ["PPW"] : [],
+    id, maker, name, kind, hp: null, picture: null, aliases: id === 1 ? ["PPW"] : [],
+    functions: (id === 1 ? ["clock", "lfo"] : []) as CatalogItem["functions"],
   });
   const items = [
     item(1, "ALM", "Pamela's Pro Workout", "module"),
     item(2, "Make Noise", "0-Coast", "synth"),
   ];
   const ids = (filter: object) =>
-    filterItems(items, { q: "", kind: "", maker: "", ...filter }).map(({ id }) => id);
+    filterItems(items, { q: "", kind: "", maker: "", functions: [], ...filter }).map(({ id }) => id);
   expect(ids({})).toEqual([1, 2]);
   expect(ids({ q: "pamelas alm" })).toEqual([1]);
   expect(ids({ q: "ppw" })).toEqual([1]);
   expect(ids({ q: "0coast" })).toEqual([2]);
   expect(ids({ kind: "synth" })).toEqual([2]);
   expect(ids({ maker: "ALM", kind: "synth" })).toEqual([]);
+  expect(ids({ functions: ["lfo"] })).toEqual([1]);
+  expect(ids({ functions: ["lfo", "clock"] })).toEqual([1]);
+  expect(ids({ functions: ["lfo", "vca"] })).toEqual([]);
 });
 
 test("only a link to a PDF gets a page", () => {
@@ -84,9 +88,9 @@ test("only a link to a PDF gets a page", () => {
 
 test("a misspelled name finds close items, but not other models", () => {
   const items = [
-    { id: 1, maker: "Make Noise", name: "Morphagene", kind: "module", aliases: [], hp: null },
-    { id: 2, maker: "Expert Sleepers", name: "disting mk4", kind: "module", aliases: [], hp: null },
-    { id: 3, maker: "Arturia", name: "MicroFreak", kind: "synth", aliases: ["Freak"], hp: null },
+    { id: 1, maker: "Make Noise", name: "Morphagene", kind: "module", aliases: [], functions: [], hp: null, picture: null },
+    { id: 2, maker: "Expert Sleepers", name: "disting mk4", kind: "module", aliases: [], functions: [], hp: null, picture: null },
+    { id: 3, maker: "Arturia", name: "MicroFreak", kind: "synth", aliases: ["Freak"], functions: [], hp: null, picture: null },
   ] satisfies CatalogItem[];
   const close = (q: string) => closeItems(items, q).map(({ id }) => id);
   expect(close("morphagen")).toEqual([1]);

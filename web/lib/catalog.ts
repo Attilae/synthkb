@@ -1,9 +1,17 @@
 // The public catalog from ai/src/synthkb/catalog.py.
 
+import type { ModuleFunction } from "./functions";
 import type { Specs } from "./specs";
 import { type Item, itemKinds, itemTitle } from "./uploads";
 
-export type CatalogItem = Item & { aliases: string[]; hp: number | null };
+export type CatalogItem = Item & {
+  aliases: string[];
+  /** At most two, the main one first. */
+  functions: ModuleFunction[];
+  hp: number | null;
+  /** A hash that changes with the picture, or null without one. */
+  picture: string | null;
+};
 
 export type PublishedManual = {
   id: number;
@@ -15,8 +23,10 @@ export type PublishedManual = {
 
 export type ItemPage = Item & {
   aliases: string[];
+  functions: ModuleFunction[];
   specs: Specs | null;
   specs_document_id: number | null;
+  picture: string | null;
   documents: PublishedManual[];
 };
 
@@ -42,18 +52,31 @@ export function itemDescription(item: ItemPage): string {
   return `${facts.join(", ")}. ${ask} its manual and get answers with the page they are on.`;
 }
 
-export type CatalogFilter = { q: string; kind: string; maker: string };
+/** The items to show as cards, in this order. Those that are no longer public are left out. */
+export function pickItems(items: CatalogItem[] | null, ids: number[]): CatalogItem[] {
+  const byId = new Map(items?.map((item) => [item.id, item]));
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
+}
+
+export type CatalogFilter = {
+  q: string;
+  kind: string;
+  maker: string;
+  /** An item needs all of them, in any order. */
+  functions: string[];
+};
 
 /** So "pamelas" finds "Pamela's" and "0coast" finds "0-Coast". */
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "");
 
-export function filterItems(items: CatalogItem[], { q, kind, maker }: CatalogFilter) {
+export function filterItems(items: CatalogItem[], { q, kind, maker, functions }: CatalogFilter) {
   const words = plain(q).split(/\s+/).filter(Boolean);
   return items.filter((item) => {
     const text = plain([item.maker, item.name, ...item.aliases].join(" "));
     return (
       (!(kind in itemKinds) || item.kind === kind) &&
       (!maker || item.maker === maker) &&
+      functions.every((name) => (item.functions as string[]).includes(name)) &&
       words.every((word) => text.includes(word))
     );
   });

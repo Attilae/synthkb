@@ -40,7 +40,7 @@ test("a requested manual collects votes and is linked once it is published", asy
   await other.context().close();
 
   await publish(name, "Now we have it");
-  const link = row(page, name).getByRole("link", { name: "Published, open it" });
+  const link = row(page, name).getByRole("link", { name });
   await expect(async () => {
     await page.goto("/requests");
     await expect(link).toBeVisible({ timeout: 500 });

@@ -12,7 +12,13 @@ from sqlalchemy import case, exists, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from synthkb.auth import CurrentAdmin
-from synthkb.documents import DatabaseSession, DocumentSummary, ItemSummary, error
+from synthkb.documents import (
+    DatabaseSession,
+    DocumentSummary,
+    Functions,
+    ItemSummary,
+    error,
+)
 from synthkb.jobs import ACTIVE, has_active_job
 from synthkb.models import (
     Document,
@@ -21,6 +27,7 @@ from synthkb.models import (
     Item,
     ItemKind,
     JobKind,
+    ModuleFunction,
 )
 from synthkb.names import Name, plain
 from synthkb.requests import fulfil_matching, is_published
@@ -35,7 +42,10 @@ class CatalogItem(BaseModel):
     name: str
     kind: ItemKind
     aliases: list[str]
+    functions: list[ModuleFunction]
     hp: int | None
+    # Changes with the picture, for its address. None if there is no picture to show.
+    picture: str | None
 
 
 class PublishedManual(BaseModel):
@@ -54,13 +64,19 @@ class ItemPage(BaseModel):
     name: str
     kind: ItemKind
     aliases: list[str]
+    functions: list[ModuleFunction]
     specs: ItemSpecs | None
     specs_document_id: int | None
+    picture: str | None
     documents: list[PublishedManual]
 
 
 class Aliases(BaseModel):
     aliases: list[Name] = Field(max_length=20)
+
+
+class ItemFunctions(BaseModel):
+    functions: Functions
 
 
 class SpecsState(StrEnum):
@@ -98,12 +114,16 @@ def list_catalog(session: DatabaseSession) -> list[CatalogItem]:
             Item.name,
             Item.kind,
             Item.aliases,
+            Item.functions,
             case(
                 (
                     Item.specs_document_id.in_(published),
                     Item.specs["hp"]["value"].as_integer(),
                 )
             ).label("hp"),
+            case(
+                (Item.picture_document_id.in_(published), Item.picture_sha256)
+            ).label("picture"),
         )
         .where(exists(published.where(Document.item_id == Item.id)))
         .order_by(func.lower(Item.maker), func.lower(Item.name))
@@ -130,8 +150,12 @@ def view_item(item_id: int, session: DatabaseSession) -> ItemPage:
         name=item.name,
         kind=item.kind,
         aliases=item.aliases,
+        functions=item.functions,
         specs=specs,
         specs_document_id=item.specs_document_id if specs else None,
+        picture=item.picture_sha256
+        if item.picture_document_id in {document.id for document in documents}
+        else None,
         documents=[PublishedManual.model_validate(row) for row in documents],
     )
 
@@ -269,3 +293,18 @@ def set_aliases(
         fulfil_matching(session, item_id)
     session.commit()
     return Aliases(aliases=aliases)
+
+
+@router.put("/items/{item_id}/functions")
+def set_functions(
+    item_id: int, body: ItemFunctions, admin: CurrentAdmin, session: DatabaseSession
+) -> ItemFunctions:
+    """What the module does, the main function first."""
+    item = session.get(Item, item_id, with_for_update=True)
+    if item is None:
+        raise error(404, "item_not_found")
+    if body.functions and item.kind is not ItemKind.MODULE:
+        raise error(422, "not_a_module")
+    item.functions = [function.value for function in body.functions]
+    session.commit()
+    return body

@@ -1,5 +1,7 @@
 // The shapes ai/src/synthkb/documents.py returns, and how they read on a page.
 
+import type { ModuleFunction } from "./functions";
+
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export const itemKinds = { module: "Module", synth: "Synth", other: "Other" } as const;
@@ -51,6 +53,8 @@ export type ManualDetails = {
   maker: string | null;
   name: string | null;
   kind: Item["kind"] | null;
+  /** The main one first, and only for modules. */
+  functions: ModuleFunction[] | null;
   revision: string | null;
   language: keyof typeof languages | null;
   source_url: string | null;
@@ -58,6 +62,16 @@ export type ManualDetails = {
   /** The item with this maker and name, if we have it. */
   item_id: number | null;
 };
+
+/** A part of a page, as ai/src/synthkb/pictures.py describes it. */
+export type Cutout = Record<"page" | "left" | "top" | "right" | "bottom", number>;
+export type PictureSuggestion = { cutout: Cutout; preview: string };
+
+/** The choice made in PicturePicker. It comes from the browser, but the AI service checks it. */
+export function cutoutIn(form: FormData): Cutout | null {
+  const value = form.get("picture");
+  return typeof value === "string" && value ? JSON.parse(value) : null;
+}
 
 export const itemTitle = (item: Pick<Item, "maker" | "name">) => `${item.maker} ${item.name}`;
 

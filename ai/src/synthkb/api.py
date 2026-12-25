@@ -17,6 +17,7 @@ from synthkb.extract import (
     InvalidSpecs,
     validate_extracted,
 )
+from synthkb.picture_routes import router as pictures_router
 from synthkb.request_routes import router as requests_router
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
@@ -37,6 +38,7 @@ def create_app(
     app.include_router(catalog_router)
     app.include_router(details_router)
     app.include_router(documents_router)
+    app.include_router(pictures_router)
     app.include_router(requests_router)
     app.include_router(search_router)
     app.include_router(spending_router)

@@ -5,7 +5,8 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { AskBox } from "@/components/ask-box";
 import { AskPlaceholder } from "@/components/ask-placeholder";
-import { Faceplate } from "@/components/faceplate";
+import { FunctionSelect } from "@/components/function-select";
+import { cardGridClass, ItemCard } from "@/components/item-card";
 import { buttonClass, fieldClass, inputClass, outlineButtonClass, tapLinkClass } from "@/components/styles";
 import { aiGet } from "@/lib/ai-service";
 import { type CatalogItem, closeItems, filterItems } from "@/lib/catalog";
@@ -80,12 +81,19 @@ const one = (value: string | string[] | undefined) => (typeof value === "string"
 
 async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const params = await searchParams;
-  const filter = { q: one(params.q), kind: one(params.kind), maker: one(params.maker) };
+  const filter = {
+    q: one(params.q),
+    kind: one(params.kind),
+    maker: one(params.maker),
+    functions: [params.function ?? []].flat().filter(Boolean),
+  };
   const items = await aiGet<CatalogItem[]>(null, "/catalog");
   const found = filterItems(items ?? [], filter);
   const makers = [...new Set(items?.map(({ maker }) => maker))];
   const close = found.length === 0 ? closeItems(items ?? [], filter.q) : [];
-  const filtered = Boolean(filter.q || filter.kind || filter.maker);
+  const filtered = Boolean(filter.q || filter.kind || filter.maker || filter.functions.length);
+  // Only what would find something, and what is chosen now.
+  const functions = [...filter.functions, ...(items ?? []).flatMap((item) => item.functions)];
 
   return (
     <>
@@ -96,7 +104,7 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             action="/"
             // Shows the values of the address again after going back or clearing.
             key={JSON.stringify(filter)}
-            className="mt-5 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"
+            className={`mt-5 grid items-end gap-4 sm:grid-cols-2 ${functions.length > 0 ? "lg:grid-cols-3" : "lg:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]"}`}
           >
             <label className={fieldClass}>
               Name or maker
@@ -122,6 +130,22 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                 ))}
               </select>
             </label>
+            {functions.length > 0 && (
+              <>
+                <FunctionSelect
+                  label="Module function"
+                  empty="Any function"
+                  options={functions}
+                  defaultValue={filter.functions[0]}
+                />
+                <FunctionSelect
+                  label="Second function"
+                  empty="Any function"
+                  options={functions}
+                  defaultValue={filter.functions[1]}
+                />
+              </>
+            )}
             <button type="submit" className={buttonClass}>
               Find
             </button>
@@ -137,7 +161,7 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
               {items.length === 0
                 ? "No manuals are published yet."
                 : found.length === 0
-                  ? "Nothing matches. Try fewer words or another kind."
+                  ? "Nothing matches. Try fewer words or filters."
                   : `${found.length} ${found.length === 1 ? "item" : "items"}`}
               {filtered && (
                 <Link href="/" className={tapLinkClass}>
@@ -164,27 +188,10 @@ async function Catalog({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                 ?
               </p>
             )}
-            <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+            <ul className={cardGridClass}>
               {found.map((item) => (
-                <li key={item.id} className="border-t border-line">
-                  <Link
-                    href={`/items/${item.id}`}
-                    className="group flex min-h-24 items-center justify-between gap-4 py-3"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-label wrap-anywhere">{item.maker}</span>
-                      <span className="block text-xl font-bold wrap-anywhere group-hover:underline">
-                        {item.name}
-                      </span>
-                      <span className="block text-label text-muted">
-                        {itemKinds[item.kind]}
-                        {item.hp !== null && `, ${item.hp} HP`}
-                      </span>
-                    </span>
-                    {item.kind === "module" && item.hp !== null && item.hp > 0 && (
-                      <Faceplate hp={item.hp} className="h-18 max-w-1/2 shrink-0" />
-                    )}
-                  </Link>
+                <li key={item.id}>
+                  <ItemCard item={item} />
                 </li>
               ))}
             </ul>

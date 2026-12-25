@@ -15,7 +15,7 @@ export default function UploadPage() {
           <h1 className="heading text-4xl sm:text-5xl">Upload a manual</h1>
           <p className="max-w-[60ch] text-lg">
             An admin checks every file before it can be searched. The PDF stays private; answers
-            show only short quotes.
+            show only short quotes, and the item page can show a picture of the product from it.
           </p>
         </div>
       </div>

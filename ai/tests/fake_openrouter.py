@@ -73,6 +73,8 @@ def fake_details_reader() -> DetailsReader:
             for name in ManualDetails.model_fields
         }
         details = {name: match and match[1] for name, match in found.items()}
+        if details["functions"]:
+            details["functions"] = details["functions"].split(", ")
         choice = {"finish_reason": "stop", "message": {"content": json.dumps(details)}}
         return httpx.Response(
             200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}

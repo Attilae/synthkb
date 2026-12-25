@@ -25,8 +25,9 @@ class S3Storage:
         self._bucket = bucket
 
     def put(self, key: str, file: BinaryIO) -> None:
+        kind = "image/webp" if key.endswith(".webp") else "application/pdf"
         self._client.put_object(
-            Bucket=self._bucket, Key=key, Body=file, ContentType="application/pdf"
+            Bucket=self._bucket, Key=key, Body=file, ContentType=kind
         )
 
     def get(self, key: str) -> bytes:

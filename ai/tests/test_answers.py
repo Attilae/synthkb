@@ -606,7 +606,12 @@ def test_a_visitor_token_opens_nothing_else(client) -> None:
         ("PUT", "/answers/{answer_id}/feedback"),
     }
     # These need no token, and refuse one they do not know.
-    public = {("GET", "/health"), ("GET", "/catalog"), ("GET", "/catalog/{item_id}")}
+    public = {
+        ("GET", "/health"),
+        ("GET", "/catalog"),
+        ("GET", "/catalog/{item_id}"),
+        ("GET", "/catalog/{item_id}/picture"),
+    }
     tried = 0
     for path, methods in client.get("/openapi.json").json()["paths"].items():
         for method in map(str.upper, methods):

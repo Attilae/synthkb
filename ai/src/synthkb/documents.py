@@ -1,12 +1,14 @@
 """Upload and review routes. Only the web app calls these, with a signed token."""
 
 import hashlib
+import io
 import tempfile
 from datetime import datetime
 from typing import Annotated, BinaryIO
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -29,9 +31,12 @@ from synthkb.models import (
     IngestionJob,
     Item,
     ItemKind,
+    ModuleFunction,
     Submission,
     SubmissionStatus,
 )
+from synthkb.parse import ParseError, parsing
+from synthkb.pictures import Cutout, cut_picture, picture_key
 from synthkb.storage import Storage, document_key, storage_from_env
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
@@ -70,10 +75,27 @@ class UploadDetails(BaseModel):
     rights_note: LongText | None = None
 
 
+def without_repeats(functions: list[ModuleFunction]) -> list[ModuleFunction]:
+    return list(dict.fromkeys(functions))
+
+
+# The main one first.
+Functions = Annotated[
+    list[ModuleFunction], Field(max_length=2), AfterValidator(without_repeats)
+]
+
+
 class NewItem(BaseModel):
     maker: ShortText
     name: ShortText
     kind: ItemKind
+    functions: Functions = []
+
+    @model_validator(mode="after")
+    def only_modules_have_functions(self) -> "NewItem":
+        if self.functions and self.kind is not ItemKind.MODULE:
+            raise ValueError("only modules have functions")
+        return self
 
 
 class Approval(BaseModel):
@@ -84,6 +106,8 @@ class Approval(BaseModel):
 
     item_id: int | None = None
     new_item: NewItem | None = None
+    # Part of this manual to show as the picture of the item.
+    picture: Cutout | None = None
 
     @model_validator(mode="after")
     def names_one_item(self) -> "Approval":
@@ -347,6 +371,18 @@ def view_document_file(
     )
 
 
+def save_picture(storage: Storage, sha256: str, cutout: Cutout) -> str:
+    """Cut from the stored PDF, so nothing else can become a picture. Returns its hash."""
+    try:
+        with parsing:
+            picture = cut_picture(storage.get(document_key(sha256)), cutout)
+    except ParseError:
+        raise error(422, "unreadable_pdf") from None
+    name = hashlib.sha256(picture).hexdigest()
+    storage.put(picture_key(name), io.BytesIO(picture))
+    return name
+
+
 def pending_submission(session: Session, submission_id: int) -> Submission:
     submission = session.get(Submission, submission_id, with_for_update=True)
     if submission is None:
@@ -365,7 +401,12 @@ def confirmed_item(session: Session, approval: Approval, document: Document) -> 
         )
         if (existing := session.scalar(query)) is not None:
             raise error(409, "item_exists", item_id=existing)
-        item = Item(maker=new.maker, name=new.name, kind=new.kind)
+        item = Item(
+            maker=new.maker,
+            name=new.name,
+            kind=new.kind,
+            functions=[function.value for function in new.functions],
+        )
         session.add(item)
         try:
             session.flush()
@@ -388,13 +429,24 @@ def approve_submission(
     submission_id: int,
     admin: CurrentAdmin,
     session: DatabaseSession,
+    storage: FileStorage,
     approval: Annotated[Approval, Body(default_factory=Approval)],
 ) -> ReviewState:
+    picture = None
+    if approval.picture is not None:
+        # Slow, so before anything is locked for good.
+        submission = pending_submission(session, submission_id)
+        sha256 = session.get_one(Document, submission.document_id).sha256
+        session.rollback()
+        picture = save_picture(storage, sha256, approval.picture)
     submission = pending_submission(session, submission_id)
     document = session.get_one(
         Document, submission.document_id, with_for_update=True
     )
     document.item_id = confirmed_item(session, approval, document)
+    if picture is not None:
+        item = session.get_one(Item, document.item_id, with_for_update=True)
+        item.picture_sha256, item.picture_document_id = picture, document.id
     document.status = DocumentStatus.APPROVED
     submission.status = SubmissionStatus.APPROVED
     submission.reviewed_by = admin.id
