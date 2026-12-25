@@ -45,6 +45,7 @@ from synthkb.answers import (
     format_source,
     numbers,
     spec_sources,
+    units,
     unproven,
 )
 from synthkb.catalog import list_catalog, matching
@@ -199,8 +200,8 @@ class State(TypedDict):
     result: Result | None
     steps: int
     refusals: int
-    # Whether the model was sent back to look for missing specs. Once is enough.
-    sent_back: bool
+    # Why the model was sent back instead of finishing. Once for each reason.
+    sent_back: list[Literal["check_rack", "propose_spec"]]
     cost: float
     model: NotRequired[str | None]
 
@@ -216,7 +217,7 @@ def first_state(question: str) -> State:
         result=None,
         steps=0,
         refusals=0,
-        sent_back=False,
+        sent_back=[],
         cost=0.0,
     )
 
@@ -240,6 +241,11 @@ def check_limits(rack: Rack, question: str) -> None:
             raise ToolProblem(
                 f"{value:g} is not in the question. Leave out limits it does not state."
             )
+
+
+def states_limit(question: str) -> bool:
+    found = set().union(*units([question]).values())
+    return bool(found & {"HP", "mA", "A"})
 
 
 def with_decided(modules: list[RackModule], decided: list[Decided]) -> list[RackModule]:
@@ -433,7 +439,7 @@ class Tools:
         self.report = state["report"]
         self.result: Result | None = None
         self.refusals = state["refusals"]
-        self.sent_back = state["sent_back"]
+        self.sent_back = list(state["sent_back"])
 
     def __call__(
         self, name: str, arguments: dict[str, Any], call_id: str, alone: bool
@@ -557,9 +563,19 @@ class Tools:
 
     def _finish(self, draft: Finish) -> str:
         report = self.report and RackReport.model_validate(self.report)
-        if report and not self.sent_back:
+        if (
+            not report
+            and "check_rack" not in self.sent_back
+            and states_limit(self._state["question"])
+        ):
+            self.sent_back.append("check_rack")
+            raise ToolProblem(
+                "the question states a limit. If it asks whether something fits or is"
+                " enough, call check_rack. If not, call answer again."
+            )
+        if report and "propose_spec" not in self.sent_back:
             if missing := still_missing(report, self._state["decided"]):
-                self.sent_back = True
+                self.sent_back.append("propose_spec")
                 raise ToolProblem(
                     f"nobody was asked about {missing}. If a passage states one, call"
                     " propose_spec, and then check_rack. If none does, call answer again."

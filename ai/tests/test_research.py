@@ -151,6 +151,18 @@ def test_a_missing_spec_waits_for_a_person(engine, items) -> None:
     assert costs == pytest.approx([0.0001] * 5)
 
 
+def test_a_question_with_a_limit_is_sent_back_to_the_rack_check(engine, items) -> None:
+    script = Script([finish("absent")], [rack(items)], [finish()], [finish()])
+    done = start(engine, script).invoke(first_state(QUESTION), THREAD)
+    assert "the question states a limit" in script.told()
+    assert done["result"]["title"] == "Not certain: width"
+
+    # It may have been another kind of question, so only once.
+    script = Script([finish("absent")])
+    done = start(engine, script).invoke(first_state(QUESTION), THREAD)
+    assert (done["steps"], done["result"]["status"]) == (2, "not_found")
+
+
 def test_it_is_sent_back_once_to_look_for_a_missing_spec(engine, items) -> None:
     script = Script([rack(items)], [finish()], [finish()])
     done = start(engine, script).invoke(first_state(QUESTION), THREAD)
@@ -299,7 +311,7 @@ def test_the_budget_stops_a_run_that_can_go_on_later(engine, items, monkeypatch)
 
 def test_requests_are_private_and_name_every_model(engine, items) -> None:
     script = Script([finish("absent")])
-    start(engine, script).invoke(first_state(QUESTION), THREAD)
+    start(engine, script).invoke(first_state("How wide is Rings?"), THREAD)
     [request] = script.requests
     assert request["models"] == ["first", "second"]
     assert request["provider"] == {"require_parameters": True, "data_collection": "deny"}

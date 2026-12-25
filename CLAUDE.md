@@ -189,7 +189,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
 - `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
 - Limits of a case or supply must be numbers in the question (`check_limits`).
-- Models stop early, and a prompt did not prevent it: `answer` is refused once while values are missing that nobody was asked about (`sent_back`).
+- Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
 - Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
 - Keep the state plain data, so that a database checkpointer can save it. LangGraph's Postgres checkpointer creates its own tables, which Alembic must not touch.
 - LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
