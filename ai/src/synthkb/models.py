@@ -273,6 +273,9 @@ class Document(Record, Updated, Base):
     specs_reviewed_by: Mapped[str | None]
     # The reason is on the submission, where the uploader sees it.
     withdrawn_by: Mapped[str | None]
+    # A synthkb.chunk.Chunking that an admin chose. Null for the defaults.
+    chunk_characters: Mapped[int | None]
+    chunk_overlap: Mapped[int | None]
 
     item: Mapped[Item | None] = relationship(
         back_populates="documents", foreign_keys=[item_id]
@@ -286,6 +289,11 @@ class Document(Record, Updated, Base):
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint(
             "status <> 'published' OR item_id IS NOT NULL", name="published_has_item"
+        ),
+        CheckConstraint(
+            "num_nulls(chunk_characters, chunk_overlap) IN (0, 2)"
+            " AND chunk_overlap >= 0 AND chunk_overlap * 4 <= chunk_characters",
+            name="chunking",
         ),
         # A rejected or withdrawn file may be uploaded again.
         Index(

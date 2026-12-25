@@ -108,7 +108,7 @@ After changing `.railway/railway.ts`, run `railway config plan` and `railway con
 
 - **Logs**: `railway logs --service web` (or `api`, `worker`). A version that never becomes healthy logs which settings are missing.
 - **Going back**: choose an older deployment of the service in the dashboard and roll back. This does not undo a migration.
-- **A manual that must go**: withdraw it at `/review`.
+- **A manual that must go**: withdraw it at `/review`. That keeps the PDF in the bucket. To remove the PDF as well, choose "Edit or delete this manual" there. Backups of Postgres keep its text until they expire.
 - **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD`, or `VISITOR_LIMIT_USD` for people without an account, in `.railway/railway.ts`.
 - **Bots**: remove `TURNSTILE_SITE_KEY` from the web service and redeploy. Visitors then have to sign in to ask. To close sign-up as well, set `OPEN_SIGN_UP` to `"false"`.
 

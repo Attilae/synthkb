@@ -30,6 +30,9 @@ class FakeStorage:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
 
+    def exists(self, key) -> bool:
+        return key in self.files
+
     def put(self, key, file) -> None:
         self.files[key] = file.read()
 

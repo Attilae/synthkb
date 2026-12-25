@@ -11,7 +11,7 @@ from moto import mock_aws
 
 from pdfs import write_pdf
 from synthkb import cli, parse
-from synthkb.chunk import MAX_CHARACTERS, OVERLAP, chunk_pages, split_text
+from synthkb.chunk import MAX_CHARACTERS, OVERLAP, Chunking, chunk_pages, split_text
 from synthkb.embed import (
     BATCH_SIZE,
     OpenAIEmbedder,
@@ -80,6 +80,17 @@ def test_split_handles_text_without_spaces() -> None:
     assert parts[0] + "".join(part[OVERLAP:] for part in parts[1:]) == "x" * 4000
 
 
+@pytest.mark.parametrize(("characters", "overlap"), [(300, 0), (300, 75), (3000, 750)])
+def test_split_follows_the_chosen_sizes(characters, overlap) -> None:
+    chunking = Chunking(characters=characters, overlap=overlap)
+    words = [f"word{number}." for number in range(2000)]
+    parts = split_text(" ".join(words), chunking)
+    assert characters / 2 < max(map(len, parts)) <= characters
+    assert {word for part in parts for word in part.split()} == set(words)
+    if not overlap:
+        assert " ".join(parts) == " ".join(words)
+
+
 def test_chunks_never_span_pages() -> None:
     pages = [ManualPage(page=1, text="a"), ManualPage(page=2, text="b " * 1000)]
     assert [chunk.page for chunk in chunk_pages(pages)] == [1, 2, 2]
@@ -95,6 +106,10 @@ def test_s3_storage_round_trips(monkeypatch) -> None:
         storage = S3Storage(client, "manuals")
         storage.put("documents/x.pdf", io.BytesIO(b"%PDF-"))
         assert storage.get("documents/x.pdf") == b"%PDF-"
+        assert storage.exists("documents/x.pdf")
+        storage.delete("documents/x.pdf")
+        storage.delete("documents/x.pdf")
+        assert not storage.exists("documents/x.pdf")
 
 
 @pytest.mark.parametrize(
