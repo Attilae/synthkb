@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from sqlalchemy import Engine
@@ -93,6 +93,66 @@ def mcp() -> None:
         logging.warning("search will only match words: %s", exc)
         embedders = {}
     create_server(get_engine(), embedders).run()
+
+
+@app.command()
+def research(
+    question: Annotated[str, typer.Argument(help="In quotes.")],
+) -> None:
+    """Answer a question in several steps, and ask you before using unchecked specs."""
+    # Slow to import, and no other command needs it.
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.types import Command
+
+    from synthkb.research import create_agent, first_state, research_model_from_env
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    agent = create_agent(
+        get_engine(), embedders_from_env(), research_model_from_env(), InMemorySaver()
+    )
+    config = {"configurable": {"thread_id": "cli"}}
+    step: Any = first_state(question)
+    while True:
+        for update in agent.stream(step, config, stream_mode="updates"):
+            for call in (update.get("agent") or {}).get("messages", []):
+                for tool in call.tool_calls:
+                    typer.secho(f"  {tool['name']} {tool['args']}", dim=True)
+        state = agent.get_state(config)
+        if not state.interrupts:
+            break
+        step = Command(resume=[ask_about(row) for row in state.interrupts[0].value])
+    show_result(state.values)
+
+
+def ask_about(proposal: dict[str, Any]) -> dict[str, Any]:
+    unit = "HP" if proposal["field"] == "hp" else "mA"
+    typer.echo(
+        f"\nNo admin has checked this yet. {proposal['item']}, {proposal['field']}:"
+        f" {proposal['value']:g} {unit}\n  page {proposal['page']}: {proposal['quote']}"
+    )
+    return {"use": typer.confirm("Use it for this question?")}
+
+
+def show_result(state: dict[str, Any]) -> None:
+    result, report = state["result"], state["report"]
+    typer.secho(f"\n{result['title'] or result['status']}", bold=True)
+    if report:
+        checks = [("Width, HP", report["width_hp"])]
+        checks += [(f"{row['rail']}, mA", row) for row in report["power_ma"]]
+        for name, row in checks:
+            if row["status"] == "not_checked":
+                continue
+            missing = ", ".join(row["not_stated"])
+            typer.echo(
+                f"  {name}: {row['used']:g} of {row['available']:g},"
+                f" {row['status']}"
+                + (f" (not stated: {missing})" if missing else "")
+            )
+    for point in result["points"]:
+        typer.echo(f"- {point['text']}")
+        for quote in point["citations"]:
+            typer.echo(f"  page {quote['page']}: {quote['quote']}")
+    typer.secho(f"{state['steps']} steps, ${state['cost']:.5f}", dim=True)
 
 
 @app.command()

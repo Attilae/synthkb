@@ -32,6 +32,8 @@ EXPECTED = {
     ExpenseKind.VISITOR_ANSWER: 0.002,
     ExpenseKind.SPECS: 0.05,
     ExpenseKind.DETAILS: 0.005,
+    # One step of the agent, not a whole run.
+    ExpenseKind.RESEARCH: 0.005,
 }
 # Voyage does not state a price per call: 100 passages are about 21,000 tokens.
 RERANK_COST = 0.0005

@@ -23,6 +23,7 @@ uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
 uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
 uv run --env-file ../.env kb mcp            # read-only MCP tools over stdio
+uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"   # research agent; costs money
 
 # web/ (pnpm; CI uses Node 22)
 pnpm install --frozen-lockfile
@@ -178,6 +179,20 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
 - `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
 - Searches embed the question, which costs money and is not counted, like `GET /search`.
+
+### Research agent
+
+`research.py` is a LangGraph graph (`agent`, `tools`, `approve`) for questions that take several steps. Only `kb research` runs it so far, with the state in memory.
+
+- `answers.py` stays a fixed LlamaIndex workflow. Don't move it into the agent.
+- A spec that is not in `items.specs` needs `propose_spec`: code checks the quote, number and unit, then `interrupt()` asks a person. Approved values live in the state of that run and are never written to `items`.
+- LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
+- `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
+- Limits of a case or supply must be numbers in the question (`check_limits`).
+- Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
+- Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
+- Keep the state plain data, so that a database checkpointer can save it. LangGraph's Postgres checkpointer creates its own tables, which Alembic must not touch.
+- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
 
 ### Requests
 
