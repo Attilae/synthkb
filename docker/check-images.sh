@@ -41,6 +41,13 @@ done
 # The web app reaches the API, and the catalog query runs on a new database.
 "${compose[@]}" exec -T web node -e '
   fetch(process.env.AI_SERVICE_URL + "/catalog").then((r) => process.exit(r.ok ? 0 : 1))'
+# The research agent saves its steps in tables that LangGraph makes during the migration.
+"${compose[@]}" exec -T api python -c '
+from synthkb.database import get_engine
+from synthkb.research_runs import checkpointer
+with checkpointer(get_engine()) as saver:
+    assert saver.get_tuple({"configurable": {"thread_id": "none"}}) is None'
+echo "the research agent can save its steps"
 page=$(curl --fail --silent "$web/sign-up")
 grep -q "invite-only" <<<"$page"
 curl --fail --silent --head "$web/" | grep -qi "x-frame-options: SAMEORIGIN"

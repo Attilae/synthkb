@@ -5,7 +5,7 @@
 import { bucket, database, defineRailway, github, project, ref, service } from "railway/iac";
 
 /** The public address, without https://. */
-const domain: string = "";
+const domain: string = "synthkb.app";
 
 const region = "europe-west4-drams3a"; // Amsterdam
 const GB = 1024 ** 3;
