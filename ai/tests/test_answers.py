@@ -611,6 +611,7 @@ def test_a_visitor_token_opens_nothing_else(client) -> None:
         ("GET", "/catalog"),
         ("GET", "/catalog/{item_id}"),
         ("GET", "/catalog/{item_id}/picture"),
+        ("POST", "/racks/check"),
     }
     tried = 0
     for path, methods in client.get("/openapi.json").json()["paths"].items():

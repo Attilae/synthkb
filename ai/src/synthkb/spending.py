@@ -34,6 +34,8 @@ EXPECTED = {
     ExpenseKind.DETAILS: 0.005,
     # One step of the agent, not a whole run.
     ExpenseKind.RESEARCH: 0.005,
+    # Passages of up to 12 manuals, and written twice at most.
+    ExpenseKind.PATCHES: 0.02,
 }
 # Voyage does not state a price per call: 100 passages are about 21,000 tokens.
 RERANK_COST = 0.0005

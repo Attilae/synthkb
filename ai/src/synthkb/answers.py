@@ -10,7 +10,7 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Annotated, Any, Literal, NamedTuple
@@ -19,8 +19,8 @@ import httpx
 from fastapi import APIRouter, Depends
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.workflow import Event, StartEvent, StopEvent, Workflow, step
-from pydantic import BaseModel, ConfigDict, StringConstraints
-from sqlalchemy import Engine, func, select, update
+from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from sqlalchemy import Engine, Select, func, select, update
 from sqlalchemy.orm import Session
 
 from synthkb.auth import CurrentAsker, User, Visitor
@@ -33,6 +33,7 @@ from synthkb.models import (
     DocumentStatus,
     ExpenseKind,
     Item,
+    SavedRack,
 )
 from synthkb.names import corrected, plain
 from synthkb.openrouter import Reply, ask_model, chat_model, settings
@@ -161,18 +162,23 @@ class Mentioned(NamedTuple):
     guess: str | None = None
 
 
-def mentioned_items(session: Session, question: str) -> Mentioned:
+def published_items(items: Collection[int] | None = None) -> Select:
+    """The ids of items with a published manual, of these or of all."""
+    query = select(Document.item_id).where(Document.status == DocumentStatus.PUBLISHED)
+    return query if items is None else query.where(Document.item_id.in_(items))
+
+
+def mentioned_items(
+    session: Session, question: str, within: Collection[int] | None = None
+) -> Mentioned:
     """Published items that the question names, longest name first.
 
     Misspellings only count when no name is spelled right.
     """
     asked = plain(question)
-    published = select(Document.item_id).where(
-        Document.status == DocumentStatus.PUBLISHED
-    )
     rows = session.execute(
         select(Item.id, Item.maker, Item.name, Item.aliases)
-        .where(Item.id.in_(published))
+        .where(Item.id.in_(published_items(within)))
         .order_by(Item.id)
     ).all()
     found = []
@@ -249,21 +255,25 @@ def find_sources(
     embedding: tuple[str, list[float]] | None,
     rerank: Reranker,
     only_item: bool = False,
+    within: Collection[int] | None = None,
 ) -> tuple[list[Source], list[int]]:
-    """The sources for the model, and the items they are mainly about."""
+    """The sources for the model, and the items they are mainly about.
+
+    `within` limits everything to these items, such as the modules of a rack.
+    """
     items, question, guess = about
     nodes: list[NodeWithScore] = []
     keep: list[int] = []  # how many passages to keep from each search
 
-    def search(words: str, limit: int, item_id: int | None = None):
+    def search(words: str, limit: int, items: Collection[int] | None = within):
         retriever = ManualRetriever(
-            session, embedding, limit=limit, item_id=item_id, search=len(keep)
+            session, embedding, limit=limit, items=items, search=len(keep)
         )
         return retriever.retrieve(words)
 
     for each in items:
         words = without_name(session, question, each)
-        nodes += search(words, CANDIDATES // len(items), each)
+        nodes += search(words, CANDIDATES // len(items), [each])
         keep.append(max(4, PASSAGES // len(items)))
     others: list[NodeWithScore] = []
     if not only_item and (guess or not items):
@@ -277,7 +287,10 @@ def find_sources(
     session.rollback()  # no open transaction while the reranker works
     best = BestOfEachSearch(rerank=rerank, keep=keep)
     results = best.postprocess_nodes(nodes, query_str=question) + others
-    main = items or list(dict.fromkeys(row.metadata["item_id"] for row in results))[:2]
+    # In a rack the question is about all of its modules, so read more of their specs.
+    most = 2 if within is None else 6
+    found = dict.fromkeys(row.metadata["item_id"] for row in results)
+    main = items or list(found)[:most]
     passages = {
         row.node_id: Source(
             kind="passage",
@@ -602,7 +615,15 @@ class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: QuestionText
+    # At most one of these: only the manuals of this item, or of the modules in a rack.
     item_id: int | None = None
+    rack_id: int | None = None
+
+    @model_validator(mode="after")
+    def one_scope(self) -> "Question":
+        if self.item_id is not None and self.rack_id is not None:
+            raise ValueError("give an item or a rack, not both")
+        return self
 
 
 class AnswerCreated(BaseModel):
@@ -733,11 +754,17 @@ def ask(
 ) -> AnswerCreated:
     if body.item_id is not None and session.get(Item, body.item_id) is None:
         raise error(404, "item_not_found")
+    within = None
+    if body.rack_id is not None:
+        rack = session.get(SavedRack, body.rack_id)
+        if rack is None or rack.user_id != asker.id:
+            raise error(404, "rack_not_found")
+        within = [module["item_id"] for module in rack.modules]
     answer_id, expense_id = reserve_question(session, asker, body.question)
     start = time.monotonic()
     try:
         if body.item_id is None:
-            about = mentioned_items(session, body.question)
+            about = mentioned_items(session, body.question, within)
         else:
             about = Mentioned([body.item_id], body.question)
 
@@ -745,7 +772,12 @@ def ask(
             session.rollback()  # no open transaction while the question is embedded
             embedding = embed_query(embedders, about.search)
             found = find_sources(
-                session, about, embedding, rerank, only_item=body.item_id is not None
+                session,
+                about,
+                embedding,
+                rerank,
+                only_item=body.item_id is not None,
+                within=within,
             )
             session.rollback()  # nor while the model writes
             return found
@@ -801,12 +833,9 @@ def view_answer(
         .order_by(Document.id)
     ).all()
     withdrawn = len(documents) < len(cited)
-    published = select(Document.item_id).where(
-        Document.status == DocumentStatus.PUBLISHED
-    )
     items = session.scalars(
         select(Item)
-        .where(Item.id.in_(answer.item_ids), Item.id.in_(published))
+        .where(Item.id.in_(answer.item_ids), Item.id.in_(published_items()))
         .order_by(Item.id)
     )
     left = None

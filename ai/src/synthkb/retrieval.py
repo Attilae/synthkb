@@ -5,6 +5,7 @@ is one SQL statement that only ever sees published manuals, so it is wrapped ins
 """
 
 import logging
+from collections.abc import Collection
 
 from llama_index.core.postprocessor.types import BaseNodePostprocessor
 from llama_index.core.retrievers import BaseRetriever
@@ -37,7 +38,7 @@ def to_node(result: SearchResult, search: int) -> NodeWithScore:
 
 
 class ManualRetriever(BaseRetriever):
-    """Hybrid search over published manuals, or over those of one item."""
+    """Hybrid search over published manuals, or over those of some items."""
 
     def __init__(
         self,
@@ -45,7 +46,7 @@ class ManualRetriever(BaseRetriever):
         embedding: tuple[str, list[float]] | None,
         *,
         limit: int,
-        item_id: int | None = None,
+        items: Collection[int] | None = None,
         search: int = 0,
     ) -> None:
         """`search` tells the results of several retrievers apart."""
@@ -53,7 +54,7 @@ class ManualRetriever(BaseRetriever):
         self._session = session
         self._embedding = embedding
         self._limit = limit
-        self._item_id = item_id
+        self._items = items
         self._search = search
 
     def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
@@ -61,7 +62,7 @@ class ManualRetriever(BaseRetriever):
             self._session,
             query_bundle.query_str,
             self._embedding,
-            item_id=self._item_id,
+            items=self._items,
             limit=self._limit,
         )
         return [to_node(row, self._search) for row in rows]

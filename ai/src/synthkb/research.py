@@ -498,9 +498,10 @@ class Tools:
     def _search(self, call: SearchManuals) -> str:
         question = call.question.replace("\x00", "")
         embedding = embed_query(self._embedders, question)
+        items = None if call.item_id is None else [call.item_id]
         with Session(self._reader) as session:
             results = search_chunks(
-                session, question, embedding, item_id=call.item_id, limit=PASSAGES
+                session, question, embedding, items=items, limit=PASSAGES
             )
         found = [
             Source(

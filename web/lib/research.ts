@@ -126,15 +126,19 @@ export type CheckRow = {
   }[];
 };
 
-/** The checks with a limit, or every total when the question had none. */
-export function checkRows(report: RackReport, decided: Decided[]): CheckRow[] {
+/** The checks with a limit, or every total when there is none or `everything` is asked for. */
+export function checkRows(
+  report: RackReport,
+  decided: Decided[] = [],
+  everything = false,
+): CheckRow[] {
   const fields = { "+12V": "current_plus_12v_ma", "-12V": "current_minus_12v_ma", "+5V": "current_plus_5v_ma" } as const;
   const all: [SpecField, Check][] = [
     ["hp", report.width_hp],
     ...report.power_ma.map((check): [SpecField, Check] => [fields[check.rail], check]),
   ];
   const limited = all.filter(([, { status }]) => status !== "not_checked");
-  return (limited.length ? limited : all).map(([field, check]) => ({
+  return (limited.length && !everything ? limited : all).map(([field, check]) => ({
     name: specNames[field],
     unit: specUnit(field),
     check,

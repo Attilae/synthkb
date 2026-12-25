@@ -27,6 +27,7 @@ const kinds: [ExpenseKind, string, string][] = [
   ["specs", "Specs", "#1baf7a"],
   ["details", "Upload forms", "#eda100"],
   ["research", "Research agent", "#e87ba4"],
+  ["patches", "Patch suggestions", "#008300"],
 ];
 
 const outcomes = [

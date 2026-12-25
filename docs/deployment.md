@@ -71,7 +71,7 @@ A new site has no manuals, so nothing can be asked yet. For each manual, as the 
 
 Start with a small rack, because one question can then show the whole site: Pamela's PRO Workout, Maths, Morphagene, Rings and Buff Mult. The files are in your local `manuals/modules/`, and `manuals/sources.csv` has the address to give as the source.
 
-Filling in the forms, extracting specs, answers and research share `DAILY_LIMIT_USD`. At the limit, questions are refused until older costs are more than 24 hours old. So do this at least a day before showing the site to anyone.
+Filling in the forms, extracting specs, answers, patch suggestions and research share `DAILY_LIMIT_USD`. At the limit, questions are refused until older costs are more than 24 hours old. So do this at least a day before showing the site to anyone.
 
 ## Check that it works
 
@@ -83,6 +83,7 @@ Filling in the forms, extracting specs, answers and research share `DAILY_LIMIT_
 - [ ] Invite another address of yours at `/review/people`. The email arrives, is not marked as spam, and its link works.
 - [ ] Upload a manual, approve it, and see it published. This proves the bucket, the worker and Voyage.
 - [ ] Ask a question about it. This proves OpenRouter.
+- [ ] Plan a rack at `/racks` with three modules, save it and ask for patches. Compare one jack with the page it quotes.
 - [ ] Ask at `/research` whether three of the modules fit in 42 HP and 200 mA. Approve the values it asks about, and see the sums. This proves the saved steps of the agent.
 - [ ] The API has no public domain in the dashboard, and neither does Postgres.
 - [ ] Postgres shows a daily backup schedule.

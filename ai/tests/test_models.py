@@ -37,6 +37,8 @@ TABLES = {
     "answers",
     "expenses",
     "manual_readings",
+    "racks",
+    "patch_suggestions",
 }
 
 
