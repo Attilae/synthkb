@@ -187,7 +187,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `answers.py` stays a fixed LlamaIndex workflow. Don't move it into the agent.
 - A spec that is not in `items.specs` needs `propose_spec`: code checks the quote, number and unit, then `interrupt()` asks a person. Approved values live in the state of that run and are never written to `items`.
 - LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
-- `verdict` words the result of a rack check. Never show the model's title or numbers next to a report instead.
+- `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
 - Limits of a case or supply must be numbers in the question (`check_limits`).
 - Models stop early, and a prompt did not prevent it: `answer` is refused once while values are missing that nobody was asked about (`sent_back`).
 - Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.

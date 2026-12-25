@@ -160,6 +160,21 @@ def test_it_is_sent_back_once_to_look_for_a_missing_spec(engine, items) -> None:
     assert done["steps"] == 3
 
 
+def test_the_model_says_nothing_next_to_a_rack_check(engine, items) -> None:
+    quote = {"source": 1, "quote": "Rings is 14 HP wide"}
+    point = {"text": "Each exceeds 14 HP", "citations": [quote]}
+    script = Script(
+        [search(items["Rings"])],
+        [propose(items["Rings"])],
+        [rack(items)],
+        [finish(title="They do not fit", points=[point])],
+    )
+    agent = start(engine, script)
+    agent.invoke(first_state(QUESTION), THREAD)
+    done = agent.invoke(Command(resume=[{"use": True}]), THREAD)
+    assert done["result"] == {"status": "answered", "title": "It fits: width", "points": []}
+
+
 def test_a_refused_spec_stays_unknown(engine, items) -> None:
     script = Script(
         [search(items["Rings"])],

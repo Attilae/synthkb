@@ -72,7 +72,7 @@ Ugyanezekkel a kérdésekkel hangoltam a promptot is, ezért az eredmény nem bi
 ## Korlátok és következő lépések
 
 - Az oldal még nem érhető el nyilvánosan. A telepítés elő van készítve, az éles image-eket a CI építi és indítja el.
-- A kutató agent egyelőre csak parancssorból futtatható. Ha egy kérdésnek két része van, és a kézikönyvek csak az egyikre válaszolnak, előfordulhat, hogy egyikre sem ad választ.
+- A kutató agent egyelőre csak parancssorból futtatható. Egyszerre egy kérdésre válaszol: ha a kérdésnek két része van, az egyik válasz nélkül maradhat.
 - A szkennelt kézikönyveket nem kezeli, mert nincs benne OCR.
 - Prompt injection elleni automatikus teszt még nincs.
 - Az értékelés pénzbe kerül, ezért kézzel indítom, nem a CI futtatja.

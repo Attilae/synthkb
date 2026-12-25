@@ -84,8 +84,8 @@ with tools. Use only what the tools return. Never use other knowledge.
   If the manual does not state it, leave it missing. Do not propose zero.
 - Do not propose a value again after the person refused it.
 - You can call several tools at once when they do not depend on each other.
-- Finish with answer, called alone. After check_rack, its result is shown to the person
-  as it is, so leave points empty unless the question also asks something else.
+- Finish with answer, called alone. After check_rack, only its result is shown to the
+  person, so leave title and points empty then.
 - In answer, title is the direct answer in at most 10 words, not a topic.
 - Every point needs a quote copied exactly from a numbered source, and every
   number must be in a source cited for that point. Set evidence to "stated" only if a
@@ -557,8 +557,6 @@ class Tools:
 
     def _finish(self, draft: Finish) -> str:
         report = self.report and RackReport.model_validate(self.report)
-        title = verdict(report) if report else None
-        stated = draft.evidence == "stated"
         if report and not self.sent_back:
             if missing := still_missing(report, self._state["decided"]):
                 self.sent_back = True
@@ -566,14 +564,14 @@ class Tools:
                     f"nobody was asked about {missing}. If a passage states one, call"
                     " propose_spec, and then check_rack. If none does, call answer again."
                 )
-        if report and not (stated and draft.points):
-            self.result = Result(status="answered", title=title, points=[])
+        if report:
+            # Not the model's points: with real quotes and numbers, it once claimed
+            # that each of two modules was too wide when only their sum was.
+            self.result = Result(status="answered", title=verdict(report), points=[])
             return "Done."
-        if not stated:
+        if draft.evidence != "stated":
             self.result = Result(status="not_found", title=None, points=[])
             return "Done."
-        if report:
-            draft = draft.model_copy(update={"title": "Rack check"})
         sources = [Source(**row) for row in self.sources]
         try:
             checked = check(draft, sources, self._state["question"])
@@ -583,11 +581,11 @@ class Tools:
                 raise ToolProblem(
                     f"{exc} Correct it, and drop what the sources do not prove."
                 ) from None
-            self.result = given_up({**self._state, "report": self.report})
+            self.result = Result(status="failed", title=None, points=[])
             return "Done."
         self.result = Result(
             status="answered",
-            title=title or checked.title,
+            title=checked.title,
             points=[point.model_dump() for point in checked.points],
         )
         return "Done."

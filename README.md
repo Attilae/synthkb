@@ -67,7 +67,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 ## Limits
 
 - It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
-- The [research agent](#research-agent) only runs from the command line so far. If a question has two parts and the manuals answer only one, it can answer "not found" for both.
+- The [research agent](#research-agent) only runs from the command line so far. It answers one question at a time: a second part, next to a rack check for example, can go unanswered.
 - Scanned manuals are not supported, because there is no OCR.
 - There are no automated prompt injection tests yet.
 - Evaluations cost money, so they are run by hand and not in CI.
@@ -153,7 +153,7 @@ cd ai && uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?
 
 - **Two frameworks, two jobs.** Ordinary answers always take the same steps, so they stay a fixed LlamaIndex workflow. This needs a loop that can pause for a person and go on later, which is what LangGraph is built for.
 - **The model proposes, code checks.** A proposed value needs an exact quote from that product's manual, with the right number and unit. Otherwise nobody is even asked.
-- **Code gives the verdict.** The model cannot say "it fits" when the check does not, and cannot invent the size of a case.
+- **Code gives the verdict.** The model cannot say "it fits" when the check does not, and cannot invent the size of a case. An early version let it comment on the result, and it backed a false statement with real quotes, so now only the calculation is shown.
 - **It is limited.** At most 15 steps, and every step is reserved against the daily budget.
 - **Approval is for one question only.** An approved value is never saved as a confirmed spec.
 
