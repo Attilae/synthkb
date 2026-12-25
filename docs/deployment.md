@@ -10,6 +10,7 @@ Only the web app is public. The API and the database are reachable from inside t
 2. **Resend**: add the domain you send from, choose the Ireland region, and add the DNS records it shows. Leave open and click tracking off: it would rewrite password links. Create an API key that may only send.
 3. **OpenRouter and Voyage**: use new keys for production, so that either one can be replaced alone. Set a credit limit on the OpenRouter key as a second line of defence behind `DAILY_LIMIT_USD`.
 4. **Cloudflare Turnstile**: add a widget in the Cloudflare dashboard, in managed mode, with only the site's own domain as its hostname. The site does not need to use Cloudflare for anything else. Keep the site key and the secret key.
+5. **A domain** whose DNS records you can edit. A subdomain of one you already own is enough, for the site and for email.
 
 ## First deploy
 
@@ -61,6 +62,17 @@ Only the web app is public. The API and the database are reachable from inside t
    node_modules/.bin/auth create-admin --email you@example.com
    ```
 
+## Add the first manuals
+
+A new site has no manuals, so nothing can be asked yet. For each manual, as the admin:
+
+1. Upload it at `/upload`, approve it at `/review`, and wait until it is published.
+2. Check the extracted specs at `/review/specs` against the manual, and confirm them. The rack check only knows confirmed specs; without them the research agent has to ask about every value.
+
+Start with a small rack, because one question can then show the whole site: Pamela's PRO Workout, Maths, Morphagene, Rings and Buff Mult. The files are in your local `manuals/modules/`, and `manuals/sources.csv` has the address to give as the source.
+
+Filling in the forms, extracting specs, answers and research share `DAILY_LIMIT_USD`. At the limit, questions are refused until older costs are more than 24 hours old. So do this at least a day before showing the site to anyone.
+
 ## Check that it works
 
 - [ ] `/robots.txt` and `/sitemap.xml` show the real address of the site, not localhost.
@@ -71,6 +83,7 @@ Only the web app is public. The API and the database are reachable from inside t
 - [ ] Invite another address of yours at `/review/people`. The email arrives, is not marked as spam, and its link works.
 - [ ] Upload a manual, approve it, and see it published. This proves the bucket, the worker and Voyage.
 - [ ] Ask a question about it. This proves OpenRouter.
+- [ ] Ask at `/research` whether three of the modules fit in 42 HP and 200 mA. Approve the values it asks about, and see the sums. This proves the saved steps of the agent.
 - [ ] The API has no public domain in the dashboard, and neither does Postgres.
 - [ ] Postgres shows a daily backup schedule.
 - [ ] Sign-in limits use the visitor's real address. Enter a wrong password four times quickly; the fourth is refused with "too many requests". A phone on mobile data can still sign in at that moment. Then repeat it from the computer with a made-up address:
