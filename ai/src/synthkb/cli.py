@@ -100,7 +100,7 @@ def research(
     question: Annotated[str, typer.Argument(help="In quotes.")],
 ) -> None:
     """Answer a question in several steps, and ask you before using unchecked specs."""
-    # Slow to import, and no other command needs it.
+    # Slow to import, and most commands do not need it.
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
 
@@ -163,8 +163,11 @@ def worker(
 ) -> None:
     """Publish approved documents, email voters, and extract specs.
 
-    Also erases the hashed addresses of visitors after a day.
+    Also erases the hashed addresses of visitors after a day, and the saved steps of
+    research that nobody went on with for a week.
     """
+    from synthkb.research_runs import forget_runs  # slow to import
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     stopping = False
@@ -181,6 +184,7 @@ def worker(
         read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
         forget_addresses(engine)
+        forget_runs(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
         while not stopping:
@@ -194,6 +198,7 @@ def worker(
                 return
             if time.monotonic() >= next_fill:
                 forget_addresses(engine)
+                forget_runs(engine)
                 filling = fill_embeddings(engine, embedders)
                 next_fill = time.monotonic() + FILL_SECONDS
             time.sleep(POLL_SECONDS)

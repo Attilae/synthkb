@@ -118,6 +118,19 @@ class AnswerStatus(StrEnum):
     FAILED = "failed"
 
 
+class ResearchStatus(StrEnum):
+    RUNNING = "running"
+    # For the person to approve values.
+    WAITING = "waiting"
+    # Stopped partway, and can go on.
+    PAUSED = "paused"
+    ANSWERED = "answered"
+    NOT_FOUND = "not_found"
+    FAILED = "failed"
+    # Nobody went on for a week, and the saved steps are gone.
+    EXPIRED = "expired"
+
+
 class JobKind(StrEnum):
     INGEST = "ingest"
     SPECS = "specs"
@@ -434,6 +447,61 @@ class Answer(Record, Base):
             "visitor_address",
             "created_at",
             postgresql_where=text("visitor_address IS NOT NULL"),
+        ),
+    )
+
+
+class ResearchRun(Record, Base):
+    """A question for the research agent; see research_runs.py. Only its asker sees it.
+
+    What the page shows. The state of an unfinished run is in LangGraph's own tables.
+    """
+
+    __tablename__ = "research_runs"
+
+    user_id: Mapped[str]
+    question: Mapped[str]
+    status: Mapped[ResearchStatus] = mapped_column(
+        text_enum(ResearchStatus, "status"),
+        server_default=ResearchStatus.RUNNING.value,
+    )
+    # Raised whenever the run goes on. Whoever holds an older value must not write.
+    attempt: Mapped[int] = mapped_column(server_default=text("1"))
+    # How often it went on after stopping by itself, which can cost money each time.
+    continued: Mapped[int] = mapped_column(server_default=text("0"))
+    touched_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # Dumped research_runs.Step objects.
+    log: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    # Dumped research.Proposal and research.Decided objects.
+    pending: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    decided: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    title: Mapped[str | None]
+    # Dumped answers.Point objects.
+    points: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    # A dumped rack.RackReport.
+    report: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    cost: Mapped[float] = mapped_column(server_default=text("0"))
+    model: Mapped[str | None]
+
+    __table_args__ = (
+        CheckConstraint(
+            "(status = 'answered') = (title IS NOT NULL)", name="answered_has_title"
+        ),
+        Index("ix_research_runs_user_id_created_at", "user_id", "created_at"),
+        # One at a time per person, also when two requests arrive together.
+        Index(
+            "uq_research_runs_running",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
         ),
     )
 

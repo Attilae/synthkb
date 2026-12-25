@@ -67,12 +67,12 @@ These questions were also used to tune the prompt, so the result is not proof of
 ## Limits
 
 - It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
-- The [research agent](#research-agent) only runs from the command line so far. It answers one question at a time: a second part, next to a rack check for example, can go unanswered.
+- The [research agent](#research-agent) needs an account, because it costs more than an ordinary answer. It answers one question at a time: a second part, next to a rack check for example, can go unanswered.
 - Scanned manuals are not supported, because there is no OCR.
 - There are no automated prompt injection tests yet.
 - Evaluations cost money, so they are run by hand and not in CI.
 
-Next: a page for the research agent, tracing with Langfuse, and a held-out test set.
+Next: tracing with Langfuse, and a held-out test set.
 
 ## How answers are written
 
@@ -147,6 +147,8 @@ flowchart LR
     T -->|answer passes the checks| R([Result])
 ```
 
+It runs on the `/research` page, where you see its steps and approve, correct or refuse each value. It also runs from the command line:
+
 ```console
 cd ai && uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"
 ```
@@ -154,7 +156,8 @@ cd ai && uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?
 - **Two frameworks, two jobs.** Ordinary answers always take the same steps, so they stay a fixed LlamaIndex workflow. This needs a loop that can pause for a person and go on later, which is what LangGraph is built for.
 - **The model proposes, code checks.** A proposed value needs an exact quote from that product's manual, with the right number and unit. Otherwise nobody is even asked.
 - **Code gives the verdict.** The model cannot say "it fits" when the check does not, and cannot invent the size of a case. An early version let it comment on the result, and it backed a false statement with real quotes, so now only the calculation is shown.
-- **It is limited.** At most 15 steps, and every step is reserved against the daily budget.
+- **It can wait, and survive a crash.** Every step is saved in Postgres before the next one costs anything. A run can wait a week for an approval, and goes on after an error or a restart without paying for the earlier steps again. The saved steps are deleted once there is a result.
+- **It is limited.** At most 15 steps, and every step is reserved against the daily budget. A person can start 10 runs a day, one at a time.
 - **Approval is for one question only.** An approved value is never saved as a confirmed spec.
 
 ## Run it locally

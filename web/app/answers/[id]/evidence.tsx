@@ -14,10 +14,10 @@ export type Quote = {
 };
 
 type Props = {
-  answerId: number;
   title: string;
   points: { text: string; quotes: Quote[] }[];
-  helpful: boolean | null;
+  /** For the question whether it helped. */
+  rating?: { answerId: number; saved: boolean | null };
 };
 
 /** Keep "60 mA" on one line. */
@@ -28,7 +28,7 @@ const keepUnits = (text: string) => text.replace(/(\d) (?=[A-Za-z%]{1,3}\b)/g, "
  * is below its statement. On a wide screen the same element moves to the side, so there
  * is never a second copy for a screen reader.
  */
-export function Evidence({ answerId, title, points, helpful }: Props) {
+export function Evidence({ title, points, rating }: Props) {
   const [picked, setPicked] = useState({ point: 0, quote: 0 });
 
   function pick(button: HTMLElement, choice: typeof picked) {
@@ -74,7 +74,7 @@ export function Evidence({ answerId, title, points, helpful }: Props) {
           </Fragment>
         );
       })}
-      <Rating answerId={answerId} saved={helpful} />
+      {rating && <Rating {...rating} />}
     </div>
   );
 }

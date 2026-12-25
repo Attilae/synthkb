@@ -15,7 +15,7 @@ The model chooses the tools; code runs them and checks what comes back:
 
 import json
 import re
-from typing import Annotated, Any, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired
 
 import httpx
 from langchain_core.messages import (
@@ -34,6 +34,9 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
+
+# Pydantic needs this one on Python 3.11.
+from typing_extensions import TypedDict
 
 from synthkb.answers import (
     DEFAULT_MODELS,

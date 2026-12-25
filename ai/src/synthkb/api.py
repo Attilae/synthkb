@@ -19,6 +19,7 @@ from synthkb.extract import (
 )
 from synthkb.picture_routes import router as pictures_router
 from synthkb.request_routes import router as requests_router
+from synthkb.research_runs import router as research_router
 from synthkb.search import router as search_router
 from synthkb.specs import ItemSpecs
 from synthkb.spending import router as spending_router
@@ -40,6 +41,7 @@ def create_app(
     app.include_router(documents_router)
     app.include_router(pictures_router)
     app.include_router(requests_router)
+    app.include_router(research_router)
     app.include_router(search_router)
     app.include_router(spending_router)
     app.include_router(usage_router)

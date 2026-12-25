@@ -13,6 +13,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
         "/answers/",
         "/api/",
         "/forgot-password",
+        "/research",
         "/reset-password",
         "/review",
         "/sign-in",

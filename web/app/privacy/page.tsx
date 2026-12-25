@@ -21,6 +21,7 @@ const sections = [
     title: "Your account",
     text: [
       "We save your name, your email address, a scrambled form of your password, and what you ask, upload, request and vote for. When you sign in we also save your network address and the name of your browser.",
+      "When you use Research, we save its result and the values you approved. Until it is finished we also save every step, so that it can go on later. We delete the steps when it is finished, or after a week without a reply from you.",
     ],
   },
   {

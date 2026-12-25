@@ -4,10 +4,12 @@ import json
 import re
 
 import httpx
+from langchain_openai import ChatOpenAI
 
 from synthkb.answers import Writer, openrouter_writer
 from synthkb.details import DetailsReader, ManualDetails, openrouter_reader
 from synthkb.openrouter import OpenRouterExtractor
+from synthkb.research import research_model
 
 FIELDS = {"hp": r"(\d+) ?HP", "current_plus_12v_ma": r"(\d+) ?mA"}
 
@@ -82,3 +84,48 @@ def fake_details_reader() -> DetailsReader:
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     return openrouter_reader(client, "fake", ["fake"])
+
+
+def fake_research_model() -> ChatOpenAI:
+    """Asks whether the last word before "fit" fits the HP of the question, and looks its
+    width up in the manual. Fails once for a question with "unlucky"."""
+    failed = set()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        _, asked, *rest = json.loads(request.content)["messages"]
+        question = asked["content"]
+        results = [row["content"] for row in rest if row["role"] == "tool"]
+        if "unlucky" in question and results and question not in failed:
+            failed.add(question)
+            return httpx.Response(500)
+        name, hp = re.search(r"(\w+) fit.*?(\d+) HP", question).groups()
+        found = results and re.search(r'"item_id": (\d+)', results[0])
+        item_id = int(found[1]) if found else 0
+        rack = {"modules": [{"item_id": item_id}], "rack": {"row_hp": [int(hp)]}}
+        search = {"question": "How wide is it?", "item_id": item_id}
+        steps = [("find_items", {"query": name}), ("check_rack", rack)]
+        steps += [("search_manuals", search)]
+        if len(results) >= 3:
+            quote = re.search(r"(\d+) ?HP wide", results[2])
+            proposal = {"item_id": item_id, "field": "hp", "source": 1}
+            proposal |= {"value": int(quote[1]), "quote": quote[0]}
+            steps += [("propose_spec", proposal), ("check_rack", rack)]
+        steps += [("answer", {"evidence": "stated", "title": "", "points": []})]
+        tool, arguments = steps[min(len(results), len(steps) - 1)]
+        call = {"name": tool, "arguments": json.dumps(arguments)}
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {"id": f"call_{len(results)}", "type": "function", "function": call}
+            ],
+        }
+        choice = {"index": 0, "finish_reason": "tool_calls", "message": message}
+        return httpx.Response(
+            200,
+            json={"id": "1", "object": "chat.completion", "created": 0, "model": "fake"}
+            | {"choices": [choice], "usage": {"cost": 0.0001}},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return research_model(client, "fake", ["fake"])
