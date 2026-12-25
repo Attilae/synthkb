@@ -38,6 +38,8 @@ A többlépéses kérdésekre LangGraph-alapú agent válaszol. Ilyen például:
 - A javasolt értékhez pontos idézet kell a termék saját kézikönyvéből. A számot és a mértékegységet kód ellenőrzi, mielőtt bárkit megkérdezne.
 - Azt, hogy a modulok elférnek-e, kód dönti el, nem a modell.
 - A jóváhagyás csak az adott kérdésre érvényes, az érték nem kerül a megerősített adatok közé.
+- A `/research` oldalon követhetők a lépések, és ott lehet az értékeket jóváhagyni, javítani vagy elutasítani.
+- Minden lépés Postgresbe kerül, mielőtt a következő pénzbe kerülne. Így a futás napokig várhat a jóváhagyásra, és hiba vagy újraindítás után onnan folytatható, ahol megállt.
 - Legfeljebb 15 lépést tehet, és minden lépés a napi költségkeretet terheli.
 
 A rögzített lépésekből álló válaszadás LlamaIndex workflow maradt. LangGraph ott kell, ahol a folyamatnak meg kell állnia egy emberi döntésnél, majd folytatódnia.
@@ -72,9 +74,9 @@ Ugyanezekkel a kérdésekkel hangoltam a promptot is, ezért az eredmény nem bi
 ## Korlátok és következő lépések
 
 - Az oldal még nem érhető el nyilvánosan. A telepítés elő van készítve, az éles image-eket a CI építi és indítja el.
-- A kutató agent egyelőre csak parancssorból futtatható. Egyszerre egy kérdésre válaszol: ha a kérdésnek két része van, az egyik válasz nélkül maradhat.
+- A kutató agent használatához fiók kell, mert drágább egy sima válasznál. Egyszerre egy kérdésre válaszol: ha a kérdésnek két része van, az egyik válasz nélkül maradhat.
 - A szkennelt kézikönyveket nem kezeli, mert nincs benne OCR.
 - Prompt injection elleni automatikus teszt még nincs.
 - Az értékelés pénzbe kerül, ezért kézzel indítom, nem a CI futtatja.
 
-Ezután a kutató agent weboldala következik, majd a Langfuse-alapú tracing és az elkülönített tesztkészlet.
+Ezután a Langfuse-alapú tracing következik, majd az elkülönített tesztkészlet.

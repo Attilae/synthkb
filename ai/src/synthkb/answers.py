@@ -589,16 +589,19 @@ def writer_from_env() -> Writer:
 # Routes
 
 
+# Postgres text cannot hold NUL characters.
+QuestionText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=3, max_length=500, pattern=r"^[^\x00]+$"
+    ),
+]
+
+
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Postgres text cannot hold NUL characters.
-    question: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, min_length=3, max_length=500, pattern=r"^[^\x00]+$"
-        ),
-    ]
+    question: QuestionText
     item_id: int | None = None
 
 

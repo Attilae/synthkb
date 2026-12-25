@@ -8,13 +8,19 @@ import sys
 import uvicorn
 
 from fake_embeddings import fake_embedders, fake_reranker
-from fake_openrouter import fake_details_reader, fake_extractor, fake_writer
+from fake_openrouter import (
+    fake_details_reader,
+    fake_extractor,
+    fake_research_model,
+    fake_writer,
+)
 from synthkb import cli
 from synthkb.answers import writer_from_env
 from synthkb.details import details_reader_from_env
 from synthkb.embed import embedders_from_env
 from synthkb.main import app
 from synthkb.rerank import reranker_from_env
+from synthkb.research_runs import model_from_env
 
 embedders = fake_embedders()
 
@@ -24,6 +30,8 @@ match sys.argv[1:]:
         app.dependency_overrides[reranker_from_env] = lambda: fake_reranker()
         app.dependency_overrides[writer_from_env] = fake_writer
         app.dependency_overrides[details_reader_from_env] = fake_details_reader
+        research_model = fake_research_model()
+        app.dependency_overrides[model_from_env] = lambda: research_model
         uvicorn.run(app, host="127.0.0.1", port=int(port), log_level="warning")
     case ["worker"]:
         cli.embedders_from_env = lambda: embedders

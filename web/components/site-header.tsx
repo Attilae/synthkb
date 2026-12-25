@@ -38,6 +38,7 @@ export function SiteHeader() {
           {/* The path is unknown while a dynamic route is prerendered. */}
           <Suspense>
             <NavLink href="/">Browse</NavLink>
+            <NavLink href="/research">Research</NavLink>
             <NavLink href="/requests">Requests</NavLink>
           </Suspense>
         </div>

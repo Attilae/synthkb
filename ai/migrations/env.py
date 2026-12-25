@@ -1,6 +1,7 @@
 from logging.config import fileConfig
 
 from alembic import context
+from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import create_engine, pool
 
 from synthkb.database import database_url
@@ -28,3 +29,8 @@ else:
         context.configure(connection=connection, **options)
         with context.begin_transaction():
             context.run_migrations()
+    # The research agent saves its state in tables of LangGraph, which has migrations of
+    # its own. Here, so that every place that upgrades the database has them.
+    url = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
+    with PostgresSaver.from_conn_string(url) as saver:
+        saver.setup()

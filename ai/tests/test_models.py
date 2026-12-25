@@ -31,6 +31,7 @@ TABLES = {
     "chunks",
     "submissions",
     "requests",
+    "research_runs",
     "request_votes",
     "ingestion_jobs",
     "answers",

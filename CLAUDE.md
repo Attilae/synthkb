@@ -85,7 +85,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -182,7 +182,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 ### Research agent
 
-`research.py` is a LangGraph graph (`agent`, `tools`, `approve`) for questions that take several steps. Only `kb research` runs it so far, with the state in memory.
+`research.py` is a LangGraph graph (`agent`, `tools`, `approve`) for questions that take several steps. `kb research` runs it with the state in memory, and `research_runs.py` for the web app with the state in Postgres.
 
 - `answers.py` stays a fixed LlamaIndex workflow. Don't move it into the agent.
 - A spec that is not in `items.specs` needs `propose_spec`: code checks the quote, number and unit, then `interrupt()` asks a person. Approved values live in the state of that run and are never written to `items`.
@@ -191,7 +191,11 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Limits of a case or supply must be numbers in the question (`check_limits`).
 - Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
 - Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
-- Keep the state plain data, so that a database checkpointer can save it. LangGraph's Postgres checkpointer creates its own tables, which Alembic must not touch.
+- Keep the state plain data, because the Postgres checkpointer saves it. That creates its own tables (`checkpoint*`), which our migrations must not touch. `migrations/env.py` sets them up after every upgrade.
+- `research_runs` holds what the page shows. A run works in a thread pool of the API, and `durability="sync"` saves each step before the next one costs money. The saved steps are deleted with the result, or after a week by the worker (`forget_runs`).
+- `attempt` is the fencing value: whoever goes on with a run raises it, and `save` refuses writes with an older one. A run that is `running` but untouched for `STALE` has lost its process. It counts as `paused` and can go on.
+- A run that stops by itself can go on `MAX_CONTINUES` times, because a failed call may have cost money. One run per person at a time is a partial unique index.
+- `/research` polls while a run is working. `web/lib/research.ts` mirrors the responses and error codes. Nothing is chosen in advance in the approval form.
 - LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
 
 ### Requests

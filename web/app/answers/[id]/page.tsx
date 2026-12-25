@@ -95,10 +95,9 @@ function Answered({ answer, items }: { answer: Answer; items: CatalogItem[] }) {
   return (
     <>
       <Evidence
-        answerId={answer.id}
         title={answer.title!}
         points={points}
-        helpful={answer.helpful}
+        rating={{ answerId: answer.id, saved: answer.helpful }}
       />
       <section className="mt-auto bg-surface">
         <div className="mx-auto w-full max-w-[1400px] px-6 py-8">

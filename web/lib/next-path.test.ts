@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { nextPath, signInPath } from "./next-path";
 
 it("accepts pages of this site", () => {
-  for (const path of ["/", "/items/12", "/answers/3", "/requests", "/upload", "/review/specs", "/review/usage"]) {
+  for (const path of ["/", "/items/12", "/answers/3", "/requests", "/research", "/research/7", "/upload", "/review/specs", "/review/usage"]) {
     expect(nextPath(path)).toBe(path);
   }
   expect(signInPath("/items/12")).toBe("/sign-in?next=%2Fitems%2F12");
