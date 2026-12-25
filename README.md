@@ -68,6 +68,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 
 - It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
 - The [research agent](#research-agent) needs an account, because it costs more than an ordinary answer. It answers one question at a time: a second part, next to a rack check for example, can go unanswered.
+- Patch ideas for a saved rack are untested suggestions. Code only checks that the manuals name every jack and control, and there is no evaluation of them yet.
 - Scanned manuals are not supported, because there is no OCR.
 - There are no automated prompt injection tests yet.
 - Evaluations cost money, so they are run by hand and not in CI.

@@ -17,6 +17,7 @@ type Props = {
   /** For the check that lets visitors ask. Without it they must sign in. */
   siteKey?: string;
   itemId?: number;
+  rackId?: number;
   question?: string;
   placeholder?: string;
   questionsLeft?: number | null;
@@ -32,6 +33,7 @@ export function AskForm({
   canSignUp,
   siteKey,
   itemId,
+  rackId,
   question,
   placeholder,
   questionsLeft,
@@ -121,6 +123,7 @@ export function AskForm({
           className={`${strongInputClass} min-h-14 text-lg disabled:opacity-60`}
         />
         {itemId !== undefined && <input type="hidden" name="item_id" value={itemId} />}
+        {rackId !== undefined && <input type="hidden" name="rack_id" value={rackId} />}
         <button
           type="submit"
           disabled={pending || !canAsk}

@@ -78,7 +78,7 @@ def load_manuals(session: Session) -> dict[str, Document]:
     }
 
 
-def nearest(session: Session, vector: list[float], item_id: int | None, limit: int):
+def nearest(session: Session, vector: list[float], items: list[int] | None, limit: int):
     """Vector search alone, which the app never does."""
     return session.execute(
         published_chunks(
@@ -87,7 +87,7 @@ def nearest(session: Session, vector: list[float], item_id: int | None, limit: i
             Chunk.text,
             Item.maker,
             Item.name,
-            item_id=item_id,
+            items=items,
         )
         .join(Item, Item.id == Document.item_id)
         .order_by(Chunk.embedding.cosine_distance(vector))
@@ -146,7 +146,7 @@ def main() -> None:
             start = time.monotonic()
             vector = embedders["embedding"].embed_query(question)
             embedding_time = time.monotonic() - start
-            for scope, item_id in (("library", None), ("manual", document.item_id)):
+            for scope, items in (("library", None), ("manual", [document.item_id])):
 
                 def record(method, pages, took):
                     ranks[scope, method][number] = rank(pages)
@@ -154,13 +154,13 @@ def main() -> None:
 
                 start = time.monotonic()
                 rows = search_chunks(
-                    session, question, None, item_id=item_id, limit=args.candidates
+                    session, question, None, items=items, limit=args.candidates
                 )
                 took = time.monotonic() - start
                 record("keyword", [(r.document_id, r.page) for r in rows], took)
 
                 start = time.monotonic()
-                rows = nearest(session, vector, item_id, args.candidates)
+                rows = nearest(session, vector, items, args.candidates)
                 took = time.monotonic() - start + embedding_time
                 record("vector", [(r.document_id, r.page) for r in rows], took)
 
@@ -169,7 +169,7 @@ def main() -> None:
                     session,
                     question,
                     ("embedding", vector),
-                    item_id=item_id,
+                    items=items,
                     limit=args.candidates,
                 )
                 hybrid = time.monotonic() - start + embedding_time

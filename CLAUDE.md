@@ -85,7 +85,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `racks`, `patch_suggestions`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -189,6 +189,20 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
 - `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
 - Searches embed the question, which costs money and is not counted, like `GET /search`.
+
+### Racks and patch suggestions
+
+`racks.py` has saved racks and `patches.py` the suggestions for them. `/racks` is their page.
+
+- `POST /racks/check` needs no token, because visitors may plan a rack. It takes any item id, so it must not name items without a published manual.
+- `load_modules(missing_ok=True)` keeps such items as modules nothing is known about. Dropping them would make a total look complete.
+- The planner asks `app/api/racks/check` and not a Server Action, because those wait for each other. An unsaved plan is a `useDraft` in the tab.
+- A question with `rack_id` only searches the manuals of that rack (`within` in `answers.py`). The answer page asks without it.
+- A patch over several modules is not in any manual, so `check` of `answers.py` cannot prove it. `check_patch` proves less: each jack and control is named in an exact quote from its module's manual, copies exist, an input takes one cable, and numbers are cited. It cannot see that an output is an output, or that a patch sounds good, so the page must keep saying that these are untested ideas.
+- One good patch is enough. Only when none passes does the model get the problems, once.
+- At most `MAX_MODULES` manuals are read: those named in the goal first, then different functions. The others are listed as `left_out`.
+- Deleting a rack empties its suggestions but keeps the rows, because they count towards the daily limit.
+- Raise `PROMPT_VERSION` in `patches.py` with every change to its `SYSTEM`. It uses `OPENROUTER_ANSWER_MODELS`. There is no evaluation of the suggestions yet.
 
 ### Research agent
 

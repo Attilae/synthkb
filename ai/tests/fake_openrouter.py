@@ -9,6 +9,8 @@ from langchain_openai import ChatOpenAI
 from synthkb.answers import Writer, openrouter_writer
 from synthkb.details import DetailsReader, ManualDetails, openrouter_reader
 from synthkb.openrouter import OpenRouterExtractor
+from synthkb.patches import Writer as PatchWriter
+from synthkb.patches import openrouter_patch_writer
 from synthkb.research import research_model
 
 FIELDS = {"hp": r"(\d+) ?HP", "current_plus_12v_ma": r"(\d+) ?mA"}
@@ -61,6 +63,41 @@ def fake_writer() -> Writer:
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     return openrouter_writer(client, "fake", ["fake"])
+
+
+def fake_patch_writer() -> PatchWriter:
+    """Patches the first "Name output" of the sources into the first "Name input"."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        text = json.loads(request.content)["messages"][1]["content"]
+        jacks = {}
+        for number, body in re.findall(
+            r'<source number="(\d+)".*?>\n(.*?)\n</source>', text, re.S
+        ):
+            for name, kind in re.findall(r"(\w+ (output|input))", body):
+                jack = {"source": int(number), "copy_number": 1}
+                jacks.setdefault(kind, jack | {"name": name, "quote": name})
+        patches = []
+        if len(jacks) == 2:
+            cable = jacks | {"why": "Sends the signal on"}
+            patches = [
+                {
+                    "title": "First steps",
+                    "idea": "One module drives the other.",
+                    "cables": [cable],
+                    "settings": [],
+                    "listen": jacks["output"],
+                    "sound": "A steady tone.",
+                }
+            ]
+        content = json.dumps({"patches": patches})
+        choice = {"finish_reason": "stop", "message": {"content": content}}
+        return httpx.Response(
+            200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return openrouter_patch_writer(client, "fake", ["fake"])
 
 
 def fake_details_reader() -> DetailsReader:

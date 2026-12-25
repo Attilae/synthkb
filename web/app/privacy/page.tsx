@@ -22,12 +22,13 @@ const sections = [
     text: [
       "We save your name, your email address, a scrambled form of your password, and what you ask, upload, request and vote for. When you sign in we also save your network address and the name of your browser.",
       "When you use Research, we save its result and the values you approved. Until it is finished we also save every step, so that it can go on later. We delete the steps when it is finished, or after a week without a reply from you.",
+      "When you save a rack, we save its modules, its size and its power supply, and the patches suggested for it. Deleting the rack deletes them too. A rack you do not save stays in your browser until you close the tab.",
     ],
   },
   {
     title: "Who reads your questions",
     text: [
-      "Your question is sent to companies that run AI models, to search the manuals and write the answer. We do not send your name or email address with it. Leave personal details out of your questions.",
+      "Your question is sent to companies that run AI models, to search the manuals and write the answer. For patch suggestions we send the modules of your rack and what you wish for. We do not send your name or email address with either. Leave personal details out of your questions.",
     ],
   },
 ];

@@ -99,10 +99,11 @@ def create_server(engine: Engine, embedders: Embedders) -> MCPServer:
         Set item_id when the question is about one product.
         """
         embedding = embed_query(embedders, question)
+        items = None if item_id is None else [item_id]
         with Session(reader) as session:
             return SearchResponse(
                 results=search_chunks(
-                    session, question, embedding, item_id=item_id, limit=limit
+                    session, question, embedding, items=items, limit=limit
                 ),
                 degraded=embedding is None,
             )
