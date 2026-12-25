@@ -75,6 +75,25 @@ The workflow replaced a version written without a framework. Both answered 45 qu
 
 These questions were also used to tune the prompt, so they show that nothing got worse, not how well it does on new ones. The times leave out search. `ai/evals/compare_answers.py` repeats the test.
 
+## Tools for AI assistants
+
+`kb mcp` is an [MCP](https://modelcontextprotocol.io) server, so assistants such as Claude can use the knowledge base. It only reads: Postgres refuses writes on its connection.
+
+| Tool | What it does |
+|---|---|
+| `find_items` | Finds synths and modules by maker, name or alias |
+| `get_specs` | Gives the specs an admin confirmed, each with its page |
+| `search_manuals` | Searches published manuals and returns passages with pages |
+| `check_rack` | Checks whether modules fit a case and its power supply |
+
+```console
+claude mcp add synthkb -- uv run --directory "$PWD/ai" --env-file "$PWD/.env" kb mcp
+```
+
+Run that in the root of the repository, then ask: "Do two Maths and a Morphagene fit in 84 HP, and is 500 mA at +12V enough?" `VOYAGE_API_KEY` is optional here; without it, search only matches words.
+
+The assistant picks the modules, and code does the arithmetic. `check_rack` never takes a missing value for zero: it answers `unknown` and names the modules whose manuals do not give it.
+
 ## Integration and end-to-end tests
 
 The integration and end-to-end tests use throwaway services, separate from the local ones:

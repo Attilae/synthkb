@@ -22,6 +22,7 @@ uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
 uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
+uv run --env-file ../.env kb mcp            # read-only MCP tools over stdio
 
 # web/ (pnpm; CI uses Node 22)
 pnpm install --frozen-lockfile
@@ -166,6 +167,17 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `usage.py` adds up `expenses` and `answers` for `/review/usage`, and `web/lib/usage.ts` mirrors its response. It returns totals only: never question texts or who asked. Days are in UTC. A new `ExpenseKind` needs a name and a colour in `app/review/usage/page.tsx`.
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
+
+### MCP server and rack check
+
+`kb mcp` (`mcp_server.py`) serves `find_items`, `get_specs`, `search_manuals` and `check_rack` over stdio. `rack.py` holds the arithmetic and knows nothing about MCP.
+
+- There is no sign-in: it runs on the computer of someone who has the database settings. Don't serve it over HTTP without adding one.
+- Its connection is read-only in Postgres, so a tool that writes fails. `test_tools_cannot_write` proves it.
+- Nothing may print to stdout, which carries the protocol. Logs go to stderr.
+- `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
+- `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
+- Searches embed the question, which costs money and is not counted, like `GET /search`.
 
 ### Requests
 

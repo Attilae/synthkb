@@ -19,6 +19,7 @@ from synthkb.extract import ManualPage
 from synthkb.inspect import inspect_pdf
 from synthkb.jobs import SpecsReader, fill_embeddings, run_next_job
 from synthkb.mail import mailer_from_env
+from synthkb.mcp_server import create_server
 from synthkb.models import ExpenseKind
 from synthkb.notices import send_next_notice
 from synthkb.openrouter import openrouter_from_env
@@ -79,6 +80,19 @@ def notice_sender(engine: Engine) -> Callable[[], bool]:
         logging.warning("voters will not be emailed: %s", exc)
         return lambda: False
     return partial(send_next_notice, engine, mailer, web_url)
+
+
+@app.command()
+def mcp() -> None:
+    """Serve read-only tools to an AI assistant over stdin and stdout."""
+    # Stdout carries the protocol, so nothing else may print there. Logs go to stderr.
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
+    try:
+        embedders = embedders_from_env()
+    except RuntimeError as exc:
+        logging.warning("search will only match words: %s", exc)
+        embedders = {}
+    create_server(get_engine(), embedders).run()
 
 
 @app.command()
