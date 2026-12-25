@@ -84,7 +84,7 @@ def test_costs_are_added_up_per_day_and_kind(client, engine) -> None:
     add(engine, *(Expense(kind=k, cost=c, created_at=at) for k, c, at in rows))
     seen = usage(client)
     assert seen["days"][-1]["costs"] == pytest.approx(
-        {"answer": 0.003, "visitor_answer": 0.004, "specs": 0.05, "details": 0}
+        {"answer": 0.003, "visitor_answer": 0.004, "specs": 0.05, "details": 0, "research": 0}
     )
     assert seen["days"][-3]["date"] == recent.date().isoformat()
     assert seen["days"][-3]["costs"]["answer"] == 0.01

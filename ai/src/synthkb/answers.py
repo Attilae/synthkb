@@ -296,16 +296,19 @@ def find_sources(
 # Writing and checking
 
 
+def format_source(number: int, source: Source) -> str:
+    kind = "checked spec" if source.kind == "spec" else "manual"
+    text = re.sub(r"</?\s*source", "", source.text, flags=re.IGNORECASE)
+    return (
+        f'<source number="{number}" item="{source.item.replace(chr(34), "")}"'
+        f' page="{source.page}" kind="{kind}">\n{text}\n</source>'
+    )
+
+
 def format_sources(sources: list[Source]) -> str:
-    blocks = []
-    for number, source in enumerate(sources, start=1):
-        kind = "checked spec" if source.kind == "spec" else "manual"
-        text = re.sub(r"</?\s*source", "", source.text, flags=re.IGNORECASE)
-        blocks.append(
-            f'<source number="{number}" item="{source.item.replace(chr(34), "")}"'
-            f' page="{source.page}" kind="{kind}">\n{text}\n</source>'
-        )
-    return "\n\n".join(blocks)
+    return "\n\n".join(
+        format_source(number, source) for number, source in enumerate(sources, start=1)
+    )
 
 
 def squeeze(text: str) -> str:

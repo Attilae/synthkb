@@ -14,9 +14,14 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from synthkb.catalog import CatalogItem, ItemPage, list_catalog, view_item
+from synthkb.catalog import (
+    CatalogItem,
+    ItemPage,
+    list_catalog,
+    matching,
+    view_item,
+)
 from synthkb.embed import Embedders, embed_query
-from synthkb.names import corrected, plain
 from synthkb.rack import (
     Pick,
     Rack,
@@ -52,24 +57,6 @@ Words = Annotated[
         strip_whitespace=True, min_length=1, max_length=500, pattern=r"^[^\x00]+$"
     ),
 ]
-
-
-def matching(items: list[CatalogItem], query: str) -> list[CatalogItem]:
-    """Items with every word in their names, or else those it may be a misspelling of."""
-    words = plain(query).split()
-    if not words:
-        return []
-    found = [
-        item
-        for item in items
-        if all(
-            word in plain(" ".join([item.maker, item.name, *item.aliases]))
-            for word in words
-        )
-    ]
-    return found or [
-        item for item in items if corrected(query, (item.name, *item.aliases))
-    ]
 
 
 def create_server(engine: Engine, embedders: Embedders) -> MCPServer:

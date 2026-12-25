@@ -85,6 +85,7 @@ class ExpenseKind(StrEnum):
     VISITOR_ANSWER = "visitor_answer"
     SPECS = "specs"
     DETAILS = "details"
+    RESEARCH = "research"
 
 
 class SubmissionStatus(StrEnum):

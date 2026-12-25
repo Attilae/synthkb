@@ -31,6 +31,17 @@ Az egyszerű vektoros keresés sem elég. A terméknevek rövidek és hasonlók 
 | A számolást Python-kód végzi | A `check_rack` a hiányzó adatot nem veszi nullának, hanem jelzi, hogy az eredmény bizonytalan |
 | A PDF-eket külön, korlátozott folyamat olvassa be | A feltöltött fájlok ismeretlenektől származnak |
 
+## Kutató agent
+
+A többlépéses kérdésekre LangGraph-alapú agent válaszol. Ilyen például: „Elfér ez a három modul 42 HP-ben, és elég hozzájuk 200 mA a +12 V-os ágon?” Az agent maga választja ki az eszközöket. Ha olyan adatra van szüksége, amelyet adminisztrátor még nem erősített meg, megáll, és jóváhagyást kér.
+
+- A javasolt értékhez pontos idézet kell a termék saját kézikönyvéből. A számot és a mértékegységet kód ellenőrzi, mielőtt bárkit megkérdezne.
+- Azt, hogy a modulok elférnek-e, kód dönti el, nem a modell.
+- A jóváhagyás csak az adott kérdésre érvényes, az érték nem kerül a megerősített adatok közé.
+- Legfeljebb 15 lépést tehet, és minden lépés a napi költségkeretet terheli.
+
+A rögzített lépésekből álló válaszadás LlamaIndex workflow maradt. LangGraph ott kell, ahol a folyamatnak meg kell állnia egy emberi döntésnél, majd folytatódnia.
+
 ## Eredmények
 
 45 kérdés nyolc kézikönyvről, mindegyik háromszor feltéve:
@@ -61,8 +72,9 @@ Ugyanezekkel a kérdésekkel hangoltam a promptot is, ezért az eredmény nem bi
 ## Korlátok és következő lépések
 
 - Az oldal még nem érhető el nyilvánosan. A telepítés elő van készítve, az éles image-eket a CI építi és indítja el.
+- A kutató agent egyelőre csak parancssorból futtatható. Ha egy kérdésnek két része van, és a kézikönyvek csak az egyikre válaszolnak, előfordulhat, hogy egyikre sem ad választ.
 - A szkennelt kézikönyveket nem kezeli, mert nincs benne OCR.
 - Prompt injection elleni automatikus teszt még nincs.
 - Az értékelés pénzbe kerül, ezért kézzel indítom, nem a CI futtatja.
 
-Ezután egy agent következik, amely az MCP-eszközöket használja, és hiányzó adatnál embert kérdez. Ezt követi a Langfuse-alapú tracing és az elkülönített tesztkészlet.
+Ezután a kutató agent weboldala következik, majd a Langfuse-alapú tracing és az elkülönített tesztkészlet.

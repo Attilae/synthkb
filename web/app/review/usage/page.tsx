@@ -20,12 +20,13 @@ export default function UsagePage({ searchParams }: PageProps<"/review/usage">) 
 }
 
 // Checked for colour blindness in this order. Keep the order, and the tables below the
-// charts: green and yellow are faint on white.
+// charts: green, yellow and pink are faint on white.
 const kinds: [ExpenseKind, string, string][] = [
   ["answer", "Account answers", "#1d3fd1"],
   ["visitor_answer", "Visitor answers", "#eb6834"],
   ["specs", "Specs", "#1baf7a"],
   ["details", "Upload forms", "#eda100"],
+  ["research", "Research agent", "#e87ba4"],
 ];
 
 const outcomes = [

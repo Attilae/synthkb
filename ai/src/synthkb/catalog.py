@@ -29,7 +29,7 @@ from synthkb.models import (
     JobKind,
     ModuleFunction,
 )
-from synthkb.names import Name, plain
+from synthkb.names import Name, corrected, plain
 from synthkb.requests import fulfil_matching, is_published
 from synthkb.specs import ItemSpecs
 
@@ -129,6 +129,24 @@ def list_catalog(session: DatabaseSession) -> list[CatalogItem]:
         .order_by(func.lower(Item.maker), func.lower(Item.name))
     )
     return [CatalogItem.model_validate(row._asdict()) for row in rows]
+
+
+def matching(items: list[CatalogItem], query: str) -> list[CatalogItem]:
+    """Items with every word in their names, or else those it may be a misspelling of."""
+    words = plain(query).split()
+    if not words:
+        return []
+    found = [
+        item
+        for item in items
+        if all(
+            word in plain(" ".join([item.maker, item.name, *item.aliases]))
+            for word in words
+        )
+    ]
+    return found or [
+        item for item in items if corrected(query, (item.name, *item.aliases))
+    ]
 
 
 @router.get("/catalog/{item_id}")

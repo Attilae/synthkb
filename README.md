@@ -67,11 +67,12 @@ These questions were also used to tune the prompt, so the result is not proof of
 ## Limits
 
 - It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
+- The [research agent](#research-agent) only runs from the command line so far. If a question has two parts and the manuals answer only one, it can answer "not found" for both.
 - Scanned manuals are not supported, because there is no OCR.
 - There are no automated prompt injection tests yet.
 - Evaluations cost money, so they are run by hand and not in CI.
 
-Next: a research agent that uses the MCP tools and asks a person before it assumes anything, tracing with Langfuse, and a held-out test set.
+Next: a page for the research agent, tracing with Langfuse, and a held-out test set.
 
 ## How answers are written
 
@@ -131,6 +132,30 @@ claude mcp add synthkb -- uv run --directory "$PWD/ai" --env-file "$PWD/.env" kb
 Run that in the root of the repository, then ask: "Do two Maths and a Morphagene fit in 84 HP, and is 500 mA at +12V enough?" `VOYAGE_API_KEY` is optional here; without it, search only matches words.
 
 The assistant picks the modules, and code does the arithmetic. `check_rack` never takes a missing value for zero: it answers `unknown` and names the modules whose manuals do not give it.
+
+## Research agent
+
+Some questions take several steps: "Do these three modules fit in 42 HP, and is 200 mA at +12V enough?" A [LangGraph](https://docs.langchain.com/oss/python/langgraph/overview) agent chooses its own tools for those, and stops to ask a person before it uses a spec that no admin has confirmed.
+
+```mermaid
+flowchart LR
+    Q([Question]) --> A[agent: choose tools]
+    A --> T[tools: run and check]
+    T --> A
+    T -->|unconfirmed spec, with a proven quote| P{{person approves}}
+    P --> A
+    T -->|answer passes the checks| R([Result])
+```
+
+```console
+cd ai && uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"
+```
+
+- **Two frameworks, two jobs.** Ordinary answers always take the same steps, so they stay a fixed LlamaIndex workflow. This needs a loop that can pause for a person and go on later, which is what LangGraph is built for.
+- **The model proposes, code checks.** A proposed value needs an exact quote from that product's manual, with the right number and unit. Otherwise nobody is even asked.
+- **Code gives the verdict.** The model cannot say "it fits" when the check does not, and cannot invent the size of a case.
+- **It is limited.** At most 15 steps, and every step is reserved against the daily budget.
+- **Approval is for one question only.** An approved value is never saved as a confirmed spec.
 
 ## Run it locally
 

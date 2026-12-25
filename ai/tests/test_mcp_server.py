@@ -9,8 +9,8 @@ from mcp import Client, StdioServerParameters
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from synthkb.catalog import CatalogItem
-from synthkb.mcp_server import create_server, matching
+from synthkb.catalog import CatalogItem, matching
+from synthkb.mcp_server import create_server
 from synthkb.models import Chunk, Document, DocumentStatus, Item
 
 SPECS = {
