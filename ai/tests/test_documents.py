@@ -48,6 +48,12 @@ class FakeStorage:
     def get(self, key) -> bytes:
         return self.files[key]
 
+    def exists(self, key) -> bool:
+        return key in self.files
+
+    def delete(self, key) -> None:
+        self.files.pop(key, None)
+
 
 class FakeEmbedder:
     def __init__(self, error: Exception | None = None) -> None:

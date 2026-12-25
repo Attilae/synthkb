@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import Engine, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from synthkb.chunk import chunk_pages
+from synthkb.chunk import Chunking, chunk_pages
 from synthkb.embed import (
     BATCH_SIZE,
     Embedders,
@@ -57,6 +57,7 @@ class Claim:
     document_id: int
     sha256: str
     attempt: int
+    chunking: Chunking
 
 
 def has_active_job(
@@ -68,6 +69,14 @@ def has_active_job(
         IngestionJob.status.in_(ACTIVE),
     )
     return session.scalar(query) is not None
+
+
+def chunking_of(document: Document) -> Chunking:
+    if document.chunk_characters is None or document.chunk_overlap is None:
+        return Chunking()
+    return Chunking(
+        characters=document.chunk_characters, overlap=document.chunk_overlap
+    )
 
 
 def _fail(job: IngestionJob, document: Document, error: str) -> None:
@@ -120,7 +129,12 @@ def claim_job(
             if not published:
                 document.status = DocumentStatus.PROCESSING
             claim = Claim(
-                job.id, job.kind, document.id, document.sha256, job.attempts
+                job.id,
+                job.kind,
+                document.id,
+                document.sha256,
+                job.attempts,
+                chunking_of(document),
             )
             session.commit()
             return claim
@@ -155,7 +169,7 @@ def read_manual(claim: Claim, storage: Storage) -> list[ManualPage]:
 def build_chunks(
     claim: Claim, storage: Storage, embedders: Embedders
 ) -> list[Chunk]:
-    parts = chunk_pages(read_manual(claim, storage))
+    parts = chunk_pages(read_manual(claim, storage), claim.chunking)
     vectors = embed_documents(embedders, [part.text for part in parts])
     return [
         Chunk(

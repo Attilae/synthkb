@@ -109,6 +109,16 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
 
+### Managing manuals
+
+`manuals.py` has `GET`, `PUT` and `DELETE /documents/{id}` for admins, and `/review/manuals/[id]` is their page. Picking a picture there uses `picture_routes.py`.
+
+- Moving a manual to another item takes its picture along, unless that item has one. Specs confirmed from it become the draft again, because they were checked for another product.
+- `POST /documents/{id}/ingest` takes an optional `Chunking` (`chunk.py`), kept on the document for later reruns. Null columns mean the defaults. The limits are repeated in `web/lib/manuals.ts`. Larger chunks make every answer cost more.
+- Deleting removes the document, its chunks, jobs, submissions, picture and file, but not the item. An upload that waits for review must be rejected first. It locks jobs before the document, like the worker, because the jobs are deleted with it.
+- `lock_file` keeps deleting a file apart from adding a document with the same one. Whatever adds a document must take it and check that the file still exists.
+- Withdrawing keeps the file and tells the uploader why; deleting tells nobody.
+
 ### Filling in the forms
 
 `details.py` suggests the maker, name, kind, functions, revision, language, link and rights note of a PDF, for the upload form and the review form.

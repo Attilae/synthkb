@@ -187,7 +187,7 @@ Uploaded manuals go to a private bucket and wait for an admin. People send them 
 
 The web app reads `web/.env`; copy `web/.env.example` and use the same `AUTH_TOKEN_SECRET` as the root `.env`. Creating an account takes an invitation, which admins send at `/review/people`. With `OPEN_SIGN_UP=true` in `web/.env` anyone can sign up, after confirming their email address. Visitors can ask three questions a day without an account when the two `TURNSTILE_` keys are set; the example file has test keys. New accounts get the `user` role.
 
-Answers and spec extraction stop when they have cost `DAILY_LIMIT_USD` in 24 hours, for all users together; the review pages show the total. Admins can withdraw a published manual from `/review`.
+Answers and spec extraction stop when they have cost `DAILY_LIMIT_USD` in 24 hours, for all users together; the review pages show the total. Admins can withdraw a published manual from `/review`, or open it from there to correct its details, choose a picture, split its text into passages of another size, or delete it.
 
 Email goes out over SMTP (`SMTP_URL` and `EMAIL_FROM` in both `.env` files): links to confirm an address or choose a new password from the web app, and news about requested manuals from the worker. Locally nothing leaves the computer; read it at http://localhost:8025.
 

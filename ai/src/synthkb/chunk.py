@@ -1,18 +1,42 @@
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 from synthkb.extract import ManualPage
 
 MAX_CHARACTERS = 1500
 OVERLAP = 200
 
 
-def split_text(text: str) -> list[str]:
+class Chunking(BaseModel):
+    """How to split a manual. web/lib/manuals.ts repeats the limits.
+
+    Answers send 15 chunks to a model, so larger ones make every answer cost more.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    characters: int = Field(default=MAX_CHARACTERS, ge=300, le=3000)
+    overlap: int = Field(default=OVERLAP, ge=0)
+
+    @model_validator(mode="after")
+    def moves_forward(self) -> "Chunking":
+        # A part can end halfway, and the next one starts `overlap` before that.
+        if self.overlap * 4 > self.characters:
+            raise ValueError("overlap may be at most a quarter of characters")
+        return self
+
+
+DEFAULT = Chunking()
+
+
+def split_text(text: str, chunking: Chunking = DEFAULT) -> list[str]:
     """Split into overlapping parts, preferring paragraph, line and word ends."""
     parts: list[str] = []
     start = 0
     while start < len(text):
-        end = min(start + MAX_CHARACTERS, len(text))
+        end = min(start + chunking.characters, len(text))
         if end < len(text):
             for separator in ("\n\n", "\n", ". ", " "):
-                found = text.rfind(separator, start + MAX_CHARACTERS // 2, end)
+                found = text.rfind(separator, start + chunking.characters // 2, end)
                 if found != -1:
                     end = found + len(separator)
                     break
@@ -20,7 +44,7 @@ def split_text(text: str) -> list[str]:
             parts.append(part)
         if end == len(text):
             break
-        start = end - OVERLAP
+        start = end - chunking.overlap
         # Begin the overlap at a word, unless the text has no spaces here.
         space = text.find(" ", start, end - 1)
         if space != -1:
@@ -28,10 +52,12 @@ def split_text(text: str) -> list[str]:
     return parts
 
 
-def chunk_pages(pages: list[ManualPage]) -> list[ManualPage]:
+def chunk_pages(
+    pages: list[ManualPage], chunking: Chunking = DEFAULT
+) -> list[ManualPage]:
     """Chunks never span pages, so each one can be cited by page number."""
     return [
         ManualPage(page=page.page, text=part)
         for page in pages
-        for part in split_text(page.text)
+        for part in split_text(page.text, chunking)
     ]
