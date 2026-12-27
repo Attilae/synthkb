@@ -52,6 +52,14 @@ def split_text(text: str, chunking: Chunking = DEFAULT) -> list[str]:
     return parts
 
 
+def with_item_name(item: str, text: str) -> str:
+    """What is embedded and reranked for a chunk. The stored chunk is only `text`.
+
+    Pages rarely repeat the product's name, but questions use it.
+    """
+    return f"{item} manual\n{text}"
+
+
 def chunk_pages(
     pages: list[ManualPage], chunking: Chunking = DEFAULT
 ) -> list[ManualPage]:

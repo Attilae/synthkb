@@ -156,6 +156,19 @@ def show_result(state: dict[str, Any]) -> None:
 
 
 @app.command()
+def reembed() -> None:
+    """Replace the vectors of every published manual. Costs money.
+
+    Needed once after a change to what is embedded. Search keeps working meanwhile,
+    and running it again is safe.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for _ in fill_embeddings(get_engine(), embedders_from_env(), again=True):
+        pass
+
+
+@app.command()
 def worker(
     once: Annotated[
         bool, typer.Option("--once", help="Stop when no job is due.")
