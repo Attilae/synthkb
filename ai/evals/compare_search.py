@@ -11,6 +11,10 @@ so it only accepts a database called "search_evals". In search_questions.json,
 
 "keyword" is the app's ts_rank. The app does not use BM25: it is computed here in
 memory, so compare its places but not its times with those of the other methods.
+
+"Top 15" is about what an answer reads. MRR is the mean of 1 / the place of the
+first right page, and 0 if it is not among the candidates. The question types count
+the top 5.
 """
 
 import argparse
@@ -197,7 +201,7 @@ def main() -> None:
         "--candidates",
         type=int,
         default=30,
-        help="how many hybrid results the reranker reads; its best 5 count",
+        help="how many results of each method count, and the reranker reads",
     )
     args = parser.parse_args()
     engine = get_engine()
@@ -301,13 +305,18 @@ def main() -> None:
     types = list(dict.fromkeys(row["type"] for row in QUESTIONS))
     for scope in ("library", "manual"):
         where = "the whole library" if scope == "library" else "the right manual only"
-        print(f"\nSearching {where}: right page in the top 5\n")
-        print(f"| Method | Top 5 | Top 1 | {' | '.join(types)} | Median | Slowest |")
-        print("|---" * (5 + len(types)) + "|")
+        print(f"\nSearching {where}: places of the right page\n")
+        print(
+            f"| Method | Top 15 | Top 5 | Top 1 | MRR | {' | '.join(types)} |"
+            " Median | Slowest |"
+        )
+        print("|---" * (7 + len(types)) + "|")
         for method in METHODS:
             found = ranks[scope, method]
             top = {n for n, place in found.items() if place and place <= 5}
+            top_15 = sum(place is not None and place <= 15 for place in found.values())
             first = sum(place == 1 for place in found.values())
+            mrr = sum(1 / place for place in found.values() if place) / total
             groups = [
                 [n for n, row in enumerate(QUESTIONS) if row["type"] == kind]
                 for kind in types
@@ -315,7 +324,8 @@ def main() -> None:
             cells = [f"{len(top & set(group))}/{len(group)}" for group in groups]
             times = seconds[scope, method]
             print(
-                f"| {method} | {len(top)}/{total} | {first}/{total} |"
+                f"| {method} | {top_15}/{total} | {len(top)}/{total} | {first}/{total} |"
+                f" {mrr:.2f} |"
                 f" {' | '.join(cells)} | {median(times) * 1000:.0f} ms |"
                 f" {max(times) * 1000:.0f} ms |"
             )
