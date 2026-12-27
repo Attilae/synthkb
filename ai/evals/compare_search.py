@@ -1,4 +1,4 @@
-"""Compare ways to find the right page: vector, keyword, hybrid, and reranked.
+"""Compare ways to find the right page: keyword, BM25, vector, hybrid, and reranked.
 
     docker compose exec postgres createdb -U synthkb search_evals
     export DATABASE_URL=postgresql://synthkb:synthkb@localhost:5432/search_evals
@@ -8,6 +8,9 @@
 This sends manual text to Voyage. It loads every PDF in manuals/ the first time,
 so it only accepts a database called "search_evals". In search_questions.json,
 `pages` lists every page of the manual that answers the question.
+
+"keyword" is the app's ts_rank. The app does not use BM25: it is computed here in
+memory, so compare its places but not its times with those of the other methods.
 """
 
 import argparse
@@ -15,13 +18,14 @@ import csv
 import json
 import os
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from hashlib import sha256
+from math import log
 from pathlib import Path
 from statistics import median
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from synthkb.answers import mentioned_items
@@ -32,13 +36,30 @@ from synthkb.jobs import fill_embeddings
 from synthkb.models import Chunk, Document, Item
 from synthkb.parse import parse_pdf
 from synthkb.rerank import rerank_text, voyage_rerank
-from synthkb.search import published_chunks, search_chunks
+from synthkb.search import (
+    CANDIDATES,
+    ENGLISH,
+    RRF_K,
+    published_chunks,
+    search_chunks,
+)
 
 HERE = Path(__file__).resolve().parent
 MANUALS = HERE.parents[1] / "manuals"
 QUESTIONS = json.loads((HERE / "search_questions.json").read_text())
 RERANKERS = ("rerank-3-lite", "rerank-3")
-METHODS = ("keyword", "vector", "hybrid", *(f"hybrid + {name}" for name in RERANKERS))
+METHODS = (
+    "keyword",
+    "bm25",
+    "vector",
+    "hybrid",
+    "hybrid with bm25",
+    *(f"hybrid + {name}" for name in RERANKERS),
+)
+# The usual constants: how soon repeating a word stops helping, and how much long
+# chunks are held back.
+BM25_K1 = 1.2
+BM25_B = 0.75
 
 
 def load_manuals(session: Session) -> dict[str, Document]:
@@ -78,10 +99,84 @@ def load_manuals(session: Session) -> dict[str, Document]:
     }
 
 
+class BM25:
+    """BM25 over the same words as the app's keyword search, item names included.
+
+    How rare a word is always counts over the whole library, as in a real index.
+    """
+
+    def __init__(self, session: Session) -> None:
+        names = func.concat_ws(
+            " ", Item.maker, Item.name, func.array_to_string(Item.aliases, " ")
+        )
+        words = func.to_tsvector(ENGLISH, names).concat(Chunk.search_vector)
+        word = (
+            func.unnest(words)
+            .table_valued("lexeme", "positions", "weights")
+            .render_derived()
+            .lateral()
+        )
+        rows = session.execute(
+            published_chunks(
+                Chunk.id,
+                Chunk.document_id,
+                Chunk.page,
+                Document.item_id,
+                word.c.lexeme,
+                func.cardinality(word.c.positions),
+            )
+            .join(Item, Item.id == Document.item_id)
+            .join(word, true())
+        )
+        self.pages: dict[int, tuple[int, int]] = {}
+        self._items: dict[int, int] = {}
+        self._lengths: Counter[int] = Counter()
+        self._counts: dict[str, dict[int, int]] = defaultdict(dict)
+        for chunk_id, document_id, page, item_id, lexeme, count in rows:
+            self.pages[chunk_id] = (document_id, page)
+            self._items[chunk_id] = item_id
+            self._lengths[chunk_id] += count
+            self._counts[lexeme][chunk_id] = count
+        self._average = self._lengths.total() / len(self._lengths)
+
+    def search(
+        self, session: Session, question: str, items: list[int] | None, limit: int
+    ) -> list[int]:
+        """The ids of the best chunks, best first."""
+        lexemes = session.scalar(
+            select(func.tsvector_to_array(func.to_tsvector(ENGLISH, question)))
+        )
+        scores: dict[int, float] = defaultdict(float)
+        for lexeme in lexemes:
+            counts = self._counts.get(lexeme, {})
+            rarity = log(
+                1 + (len(self._lengths) - len(counts) + 0.5) / (len(counts) + 0.5)
+            )
+            for chunk_id, count in counts.items():
+                if items is not None and self._items[chunk_id] not in items:
+                    continue
+                length = self._lengths[chunk_id] / self._average
+                held_back = BM25_K1 * (1 - BM25_B + BM25_B * length)
+                scores[chunk_id] += rarity * count * (BM25_K1 + 1) / (count + held_back)
+        return sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))[
+            :limit
+        ]
+
+
+def fuse(*rankings: list[int]) -> list[int]:
+    """Merge rankings of chunk ids the way search_chunks does in SQL."""
+    scores: dict[int, float] = defaultdict(float)
+    for ranking in rankings:
+        for place, chunk_id in enumerate(ranking[:CANDIDATES], start=1):
+            scores[chunk_id] += 1 / (RRF_K + place)
+    return sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
+
+
 def nearest(session: Session, vector: list[float], items: list[int] | None, limit: int):
     """Vector search alone, which the app never does."""
     return session.execute(
         published_chunks(
+            Chunk.id,
             Chunk.document_id,
             Chunk.page,
             Chunk.text,
@@ -126,6 +221,9 @@ def main() -> None:
         if missing:
             parser.error("some chunks have no vector; run it again")
         documents = load_manuals(session)
+        bm25 = BM25(session)
+        # Merging needs this many, even if fewer count for the methods alone.
+        most = max(CANDIDATES, args.candidates)
         embedders["embedding"].embed_query("open the connection")
         for number, row in enumerate(QUESTIONS):
             question, document = row["question"], documents[row["manual"]]
@@ -160,9 +258,20 @@ def main() -> None:
                 record("keyword", [(r.document_id, r.page) for r in rows], took)
 
                 start = time.monotonic()
-                rows = nearest(session, vector, items, args.candidates)
+                by_words = bm25.search(session, question, items, most)
+                bm25_time = time.monotonic() - start
+                pages = [bm25.pages[chunk_id] for chunk_id in by_words]
+                record("bm25", pages[: args.candidates], bm25_time)
+
+                start = time.monotonic()
+                rows = nearest(session, vector, items, most)
                 took = time.monotonic() - start + embedding_time
-                record("vector", [(r.document_id, r.page) for r in rows], took)
+                pages = [(r.document_id, r.page) for r in rows]
+                record("vector", pages[: args.candidates], took)
+
+                merged = fuse(by_words, [r.id for r in rows])[: args.candidates]
+                pages = [bm25.pages[chunk_id] for chunk_id in merged]
+                record("hybrid with bm25", pages, bm25_time + took)
 
                 start = time.monotonic()
                 rows = search_chunks(
