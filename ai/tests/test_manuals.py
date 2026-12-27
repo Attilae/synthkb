@@ -5,7 +5,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from pdfs import write_pdf
-from synthkb.jobs import build_chunks, claim_job, publish, run_next_job
+from synthkb.jobs import (
+    build_chunks,
+    claim_job,
+    fill_embeddings,
+    publish,
+    run_next_job,
+)
 from synthkb.models import (
     Chunk,
     Document,
@@ -146,6 +152,33 @@ def test_moving_takes_the_specs_and_picture_along(client, engine, storage, pdf) 
         assert session.scalars(select(Request.item_id)).one() == new_id
     assert client.get(f"/catalog/{old_id}").status_code == 404
     assert client.get(f"/catalog/{new_id}").json()["picture"] == "p" * 64
+
+
+def test_moving_drops_the_vectors_with_the_old_name(
+    client, engine, storage, pdf
+) -> None:
+    vectors = select(func.count(Chunk.embedding))
+    document_id = published(client, engine, storage, pdf)
+    first, second = add_item(engine), view(client, document_id)["document"]["item"]["id"]
+    with Session(engine) as session:
+        assert session.scalar(vectors) > 0
+    assert correct(client, document_id, item_id=first).status_code == 200
+    with Session(engine) as session:
+        assert session.scalar(vectors) == 0
+    list(fill_embeddings(engine, voyage()))
+    with Session(engine) as session:
+        assert session.scalar(vectors) > 0
+
+    # Moved while a worker was busy with it.
+    client.post(f"/documents/{document_id}/ingest", headers=admin)
+    with Session(engine) as session:
+        claim = claim_job(session)
+    chunks = build_chunks(claim, storage, voyage())
+    assert correct(client, document_id, item_id=second).status_code == 200
+    with Session(engine) as session:
+        publish(session, claim, chunks)
+        assert session.scalar(vectors) == 0
+        assert session.scalar(select(func.count()).select_from(Chunk)) > 0
 
 
 def test_moving_keeps_the_picture_the_other_item_has(

@@ -50,8 +50,3 @@ def reranker_from_env() -> Reranker:
     if not api_key:
         raise RuntimeError("VOYAGE_API_KEY is not set")
     return voyage_reranker(httpx.Client(), api_key)
-
-
-def rerank_text(item: str, text: str) -> str:
-    """Pages rarely repeat the product's name, but questions use it."""
-    return f"{item} manual\n{text}"

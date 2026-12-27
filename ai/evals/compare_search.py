@@ -6,7 +6,8 @@
     uv run --env-file ../.env python evals/compare_search.py --candidates 100
 
 This sends manual text to Voyage. It loads every PDF in manuals/ the first time,
-so it only accepts a database called "search_evals". In search_questions.json,
+so it only accepts a database whose name starts with "search_evals". To compare two
+ways of preparing the text, load each into a database of its own. In search_questions.json,
 `pages` lists every page of the manual that answers the question.
 
 "keyword" is the app's ts_rank. The app does not use BM25: it is computed here in
@@ -33,13 +34,13 @@ from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from synthkb.answers import mentioned_items
-from synthkb.chunk import chunk_pages
+from synthkb.chunk import chunk_pages, with_item_name
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
 from synthkb.jobs import fill_embeddings
 from synthkb.models import Chunk, Document, Item
 from synthkb.parse import parse_pdf
-from synthkb.rerank import rerank_text, voyage_rerank
+from synthkb.rerank import voyage_rerank
 from synthkb.search import (
     CANDIDATES,
     ENGLISH,
@@ -205,8 +206,8 @@ def main() -> None:
     )
     args = parser.parse_args()
     engine = get_engine()
-    if engine.url.database != "search_evals":
-        parser.error("DATABASE_URL must name a database called search_evals")
+    if not (engine.url.database or "").startswith("search_evals"):
+        parser.error("the name of the database must start with search_evals")
     embedders = embedders_from_env()
     with Session(engine) as session:
         load_manuals(session)
@@ -291,7 +292,7 @@ def main() -> None:
 
                 # Keyword search sees the item's name too, so this is fair.
                 texts = [
-                    rerank_text(f"{row.item.maker} {row.item.name}", row.text)
+                    with_item_name(f"{row.item.maker} {row.item.name}", row.text)
                     for row in rows
                 ]
                 for model in RERANKERS:

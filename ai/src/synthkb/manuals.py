@@ -108,6 +108,13 @@ def move(session: Session, document: Document, item_id: int) -> None:
             new.picture_sha256 = old.picture_sha256
             new.picture_document_id = document.id
         old.picture_sha256 = old.picture_document_id = None
+    # Vectors carry the item's name. The worker makes new ones within minutes; until
+    # then only the words of this manual are searched.
+    session.execute(
+        update(Chunk)
+        .where(Chunk.document_id == document.id)
+        .values(embedding=None, openai_embedding=None)
+    )
     document.specs_reviewed_by = None
     document.item_id = new.id
     session.flush()

@@ -12,7 +12,8 @@ from llama_index.core.retrievers import BaseRetriever
 from llama_index.core.schema import NodeWithScore, QueryBundle, TextNode
 from sqlalchemy.orm import Session
 
-from synthkb.rerank import Reranker, rerank_text
+from synthkb.chunk import with_item_name
+from synthkb.rerank import Reranker
 from synthkb.search import SearchResult, search_chunks
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class BestOfEachSearch(BaseNodePostprocessor):
         unique = list({node.node_id: node for node in nodes}.values())
         if not unique:
             return {}
-        texts = [rerank_text(node.metadata["item"], node.text) for node in unique]
+        texts = [with_item_name(node.metadata["item"], node.text) for node in unique]
         try:
             order = self.rerank(question, texts)
         except Exception as exc:

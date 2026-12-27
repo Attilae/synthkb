@@ -22,6 +22,7 @@ uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
 uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
+uv run --env-file ../.env kb reembed        # new vectors for all published manuals; costs money
 uv run --env-file ../.env kb mcp            # read-only MCP tools over stdio
 uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"   # research agent; costs money
 
@@ -107,13 +108,14 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `ingestion_jobs.kind` separates publishing (`ingest`) from spec extraction (`specs`), with one active job per document and kind. Publishing queues the extraction in the same transaction, so a failing model never holds back a manual. Without `OPENROUTER_API_KEY` the worker leaves those jobs waiting.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
+- `with_item_name` in `chunk.py` puts the item's maker and name in front of what is embedded and reranked. `chunks.text` stays as printed, because quotes are checked against it. After a change to what is embedded, compare it with `evals/compare_search.py`, then run `kb reembed` where manuals are already published.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
 
 ### Managing manuals
 
 `manuals.py` has `GET`, `PUT` and `DELETE /documents/{id}` for admins, and `/review/manuals/[id]` is their page. Picking a picture there uses `picture_routes.py`.
 
-- Moving a manual to another item takes its picture along, unless that item has one. Specs confirmed from it become the draft again, because they were checked for another product.
+- Moving a manual to another item drops its vectors, which carry the old name; the worker makes new ones within five minutes. It takes its picture along, unless that item has one. Specs confirmed from it become the draft again, because they were checked for another product.
 - `POST /documents/{id}/ingest` takes an optional `Chunking` (`chunk.py`), kept on the document for later reruns. Null columns mean the defaults. The limits are repeated in `web/lib/manuals.ts`. Larger chunks make every answer cost more.
 - Deleting removes the document, its chunks, jobs, submissions, picture and file, but not the item. An upload that waits for review must be rejected first. It locks jobs before the document, like the worker, because the jobs are deleted with it.
 - `lock_file` keeps deleting a file apart from adding a document with the same one. Whatever adds a document must take it and check that the file still exists.
@@ -152,6 +154,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
 - `evals/compare_search.py` compares keyword, BM25, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
+- On those questions and 24 from `questions.json`, the item's name in the vectors put a right page in the top 5 of hybrid search for 43 of 49, against 38 without. Section titles from the PDF outline on top of that changed nothing worth their code, so `chunks.section` stays empty. Reranked search found nearly all of them either way.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 ### Answers
