@@ -30,6 +30,24 @@ services:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
 
+  # Keeps evaluation runs: docker compose --profile evals up -d phoenix
+  # Compare them at http://localhost:6006
+  phoenix:
+    image: arizephoenix/phoenix:version-23.3.0
+    profiles: [evals]
+    environment:
+      PHOENIX_WORKING_DIR: /data
+      # Only this computer can reach it, through the port below.
+      PHOENIX_ENABLE_AUTH: "false"
+      # The runs contain text from the manuals. Nothing about them may leave.
+      PHOENIX_TELEMETRY_ENABLED: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+    ports:
+      - "127.0.0.1:6006:6006"
+    volumes:
+      - phoenixdata:/data
+
 volumes:
   pgdata:
   storagedata:
+  phoenixdata:

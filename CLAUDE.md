@@ -11,6 +11,8 @@ There is no root-level task runner; run commands from the relevant directory.
 ```console
 docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333, email inbox (Mailpit) on localhost:8025 (from the root)
 
+docker compose --profile evals up -d phoenix   # keeps evaluation runs, at http://localhost:6006
+
 # ai/ (Python >=3.11, uv)
 uv sync --locked --dev
 uv run pytest
@@ -182,6 +184,15 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
+### Tracing and evaluation runs
+
+`tracing.py` sends spans to one receiver: Langfuse in production (`start_from_env`, in the API and the worker), or Phoenix in evaluations (`evals/recording.py`). Without settings nothing is sent.
+
+- Langfuse gets no content. `note` is for numbers and our own labels only; anything a person, manual or model wrote goes through `write_input` and `write_output`, which do nothing there. A failed step sends the type of the exception, because messages quote drafts. `test_langfuse_never_gets_what_people_manuals_or_models_wrote` proves it; add new kinds of calls to it. `/privacy` describes this.
+- Never make the provider the global one of OpenTelemetry, and don't add the Langfuse SDK or auto-instrumentation: those send content.
+- A new paid call goes inside `tracing.model_call`. `read_reply` and `ask_model` add the model, tokens and cost. Embeddings and reranking are not traced.
+- `evals/recording.py` saves runs in Phoenix if it is running. It only sends to this computer, because runs hold text of the manuals. The scripts keep their own scoring; Phoenix only stores it.
+
 ### MCP server and rack check
 
 `kb mcp` (`mcp_server.py`) serves `find_items`, `get_specs`, `search_manuals` and `check_rack` over stdio. `rack.py` holds the arithmetic and knows nothing about MCP.
@@ -223,7 +234,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `attempt` is the fencing value: whoever goes on with a run raises it, and `save` refuses writes with an older one. A run that is `running` but untouched for `STALE` has lost its process. It counts as `paused` and can go on.
 - A run that stops by itself can go on `MAX_CONTINUES` times, because a failed call may have cost money. One run per person at a time is a partial unique index.
 - `/research` polls while a run is working. `web/lib/research.ts` mirrors the responses and error codes. Nothing is chosen in advance in the approval form.
-- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
+- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it; `tracing.py` covers research too.
 
 ### Requests
 

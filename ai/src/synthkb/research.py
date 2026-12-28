@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 # Pydantic needs this one on Python 3.11.
 from typing_extensions import TypedDict
 
+from synthkb import tracing
 from synthkb.answers import (
     DEFAULT_MODELS,
     DraftAnswer,
@@ -328,8 +329,16 @@ def create_agent(
             expense = reserve(session, ExpenseKind.RESEARCH)
             session.commit()
             expense_id = expense.id
-        reply = asking.invoke(state["messages"])
-        cost = (reply.response_metadata.get("token_usage") or {}).get("cost")
+        messages = [
+            {"role": message.type, "content": message.text}
+            for message in state["messages"]
+        ]
+        with tracing.model_call("research step", messages):
+            reply = asking.invoke(state["messages"])
+            usage = reply.response_metadata.get("token_usage") or {}
+            model_name = reply.response_metadata.get("model_name")
+            tracing.replied(model_name, usage, reply.tool_calls)
+        cost = usage.get("cost")
         with Session(engine) as session:
             settle(session, expense_id, cost)
             session.commit()
@@ -337,7 +346,7 @@ def create_agent(
             "messages": [reply],
             "steps": state["steps"] + 1,
             "cost": state["cost"] + (cost or 0),
-            "model": reply.response_metadata.get("model_name"),
+            "model": model_name,
         }
 
     def tools(state: State) -> dict[str, Any]:

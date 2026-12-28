@@ -15,6 +15,7 @@ from llama_index.core.llms import ChatMessage
 from llama_index.llms.openai_like import OpenAILike
 from pydantic import BaseModel
 
+from synthkb import tracing
 from synthkb.extract import ManualPage, format_pages
 from synthkb.specs import ItemSpecs
 
@@ -123,6 +124,7 @@ def read_reply(response: httpx.Response, output: type[Output]) -> Reply[Output]:
     if not body.get("choices"):
         raise RuntimeError(f"OpenRouter returned an error: {body.get('error')}")
     choice = body["choices"][0]
+    tracing.replied(body["model"], body.get("usage"), choice["message"]["content"])
     if choice["finish_reason"] != "stop":
         raise RuntimeError(f"The model stopped early: {choice['finish_reason']}")
     return Reply(
@@ -179,6 +181,8 @@ def ask_model(
         raise exc.__cause__ or exc from None
     completion = response.raw
     choice = completion.choices[0]
+    usage = completion.usage.model_dump() if completion.usage else None
+    tracing.replied(completion.model, usage, choice.message.content or "")
     if choice.finish_reason != "stop":
         raise RuntimeError(f"The model stopped early: {choice.finish_reason}")
     return Reply(
@@ -206,7 +210,8 @@ class OpenRouterExtractor:
             {"role": "user", "content": format_pages(pages)},
         ]
         request = chat_request(self._api_key, self._models, messages, ItemSpecs)
-        return read_reply(await self._client.post(**request), ItemSpecs)
+        with tracing.model_call("extract specs", messages):
+            return read_reply(await self._client.post(**request), ItemSpecs)
 
 
 def settings(variable: str, default: str) -> tuple[str, list[str]]:

@@ -26,6 +26,7 @@ from sqlalchemy import Engine, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from synthkb import tracing
 from synthkb.answers import CitedManual, Point, QuestionText, lock
 from synthkb.auth import CurrentUser
 from synthkb.database import get_engine
@@ -138,7 +139,11 @@ def work(
 ) -> None:
     """Go on with a run until it has a result, waits for a person or stops."""
     try:
-        with checkpointer(engine) as saver:
+        with (
+            tracing.step("research", "AGENT") as step,
+            checkpointer(engine) as saver,
+        ):
+            step.note(run_id=run_id, attempt=attempt)
             proceed(engine, saver, embedders, model, run_id, attempt, decisions)
     except Superseded:
         logger.warning("research run %s went on elsewhere", run_id)

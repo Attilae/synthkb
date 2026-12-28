@@ -12,6 +12,7 @@ import typer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from synthkb import tracing
 from synthkb.answers import forget_addresses
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
@@ -183,6 +184,7 @@ def worker(
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    tracing.start_from_env("worker")
     stopping = False
 
     def stop(*_: object) -> None:
