@@ -79,4 +79,4 @@ Ugyanezekkel a kérdésekkel hangoltam a promptot is, ezért az eredmény nem bi
 - Prompt injection elleni automatikus teszt még nincs.
 - Az értékelés pénzbe kerül, ezért kézzel indítom, nem a CI futtatja.
 
-Ezután a Langfuse-alapú tracing következik, majd az elkülönített tesztkészlet.
+Ezután az elkülönített tesztkészlet következik.

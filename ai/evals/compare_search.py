@@ -24,6 +24,7 @@ import json
 import os
 import time
 from collections import Counter, defaultdict
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from math import log
 from pathlib import Path
@@ -33,6 +34,7 @@ import httpx
 from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
+from recording import Experiment, Run, recorder
 from synthkb.answers import mentioned_items
 from synthkb.chunk import chunk_pages, with_item_name
 from synthkb.database import get_engine
@@ -208,6 +210,7 @@ def main() -> None:
     engine = get_engine()
     if not (engine.url.database or "").startswith("search_evals"):
         parser.error("the name of the database must start with search_evals")
+    record_runs = recorder()
     embedders = embedders_from_env()
     with Session(engine) as session:
         load_manuals(session)
@@ -216,6 +219,7 @@ def main() -> None:
 
     client, key = httpx.Client(), os.environ["VOYAGE_API_KEY"]
     ranks: dict = defaultdict(dict)
+    best: dict = defaultdict(dict)
     seconds: dict = defaultdict(list)
     tokens: dict = defaultdict(list)
     named = 0
@@ -226,6 +230,7 @@ def main() -> None:
         if missing:
             parser.error("some chunks have no vector; run it again")
         documents = load_manuals(session)
+        names = {document.id: name for name, document in documents.items()}
         bm25 = BM25(session)
         # Merging needs this many, even if fewer count for the methods alone.
         most = max(CANDIDATES, args.candidates)
@@ -254,6 +259,10 @@ def main() -> None:
                 def record(method, pages, took):
                     ranks[scope, method][number] = rank(pages)
                     seconds[scope, method].append(took)
+                    best[scope, method][number] = [
+                        f"{names[document_id]}, page {page}"
+                        for document_id, page in pages[:5]
+                    ]
 
                 start = time.monotonic()
                 rows = search_chunks(
@@ -341,6 +350,37 @@ def main() -> None:
                 print(
                     f"  {'  '.join(f'{place:>2}' for place in places)}  {row['question']}"
                 )
+    if record_runs:
+        experiments = [
+            Experiment(
+                method,
+                {"candidates": args.candidates},
+                [
+                    saved_run(number, method, ranks, best, seconds)
+                    for number in range(total)
+                ],
+            )
+            for method in METHODS
+        ]
+        record_runs.save("search", QUESTIONS, experiments)
+
+
+def saved_run(number: int, method: str, ranks: dict, best: dict, seconds: dict) -> Run:
+    now = datetime.now(UTC)
+    scores = {}
+    for scope in ("library", "manual"):
+        place = ranks[scope, method][number]
+        why = f"place {place}" if place else "not found"
+        scores[f"{scope}: 1 / place"] = (1 / place if place else 0.0, why)
+        for top in (1, 5, 15):
+            scores[f"{scope}: top {top}"] = (float(bool(place and place <= top)), why)
+    return Run(
+        question=QUESTIONS[number]["question"],
+        output={scope: best[scope, method][number] for scope in ("library", "manual")},
+        start=now - timedelta(seconds=seconds["library", method][number]),
+        end=now,
+        scores=scores,
+    )
 
 
 if __name__ == "__main__":

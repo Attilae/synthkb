@@ -29,6 +29,7 @@ const sections = [
     title: "Who reads your questions",
     text: [
       "Your question is sent to companies that run AI models, to search the manuals and write the answer. For patch suggestions we send the modules of your rack and what you wish for. We do not send your name or email address with either. Leave personal details out of your questions.",
+      "We use Langfuse to see how well the site works. For each answer it gets the cost, the time it took, whether it worked, and the number we saved it under. It does not get your question, the answer, or anything about you.",
     ],
   },
 ];

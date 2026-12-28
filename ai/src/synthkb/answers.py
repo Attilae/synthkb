@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from sqlalchemy import Engine, Select, func, select, update
 from sqlalchemy.orm import Session
 
+from synthkb import tracing
 from synthkb.auth import CurrentAsker, User, Visitor
 from synthkb.documents import DatabaseSession, ItemSummary, error
 from synthkb.embed import Embedders, embed_query, embedders_from_env
@@ -524,7 +525,10 @@ class AnswerWorkflow(Workflow):
     @step
     async def find(self, event: Asked) -> Found | Written:
         self._asked = event
-        self._sources, self._items = await asyncio.to_thread(self._find)
+        with tracing.step("find sources", "RETRIEVER") as step_:
+            self._sources, self._items = await asyncio.to_thread(self._find)
+            step_.note(sources=len(self._sources), items=len(self._items))
+            step_.write_output(format_sources(self._sources))
         if not self._sources:
             return Written(item_ids=self._items)
         return Found(
@@ -547,7 +551,8 @@ class AnswerWorkflow(Workflow):
     @step
     async def verify(self, event: Drafted) -> Refused | Written:
         try:
-            checked = check(event.draft, self._sources, self._asked.question)
+            with tracing.step("check quotes", "GUARDRAIL"):
+                checked = check(event.draft, self._sources, self._asked.question)
             return self._written(checked=checked)
         except Unsupported as exc:
             logger.info("answer attempt %s refused: %s", self._attempts, exc)
@@ -573,7 +578,11 @@ class AnswerWorkflow(Workflow):
 
 
 def write_answer(
-    question: str, find: Finder, write: Writer, guess: str | None = None
+    question: str,
+    find: Finder,
+    write: Writer,
+    guess: str | None = None,
+    answer_id: int | None = None,
 ) -> Written:
     """Run the workflow to its end. For threads without an event loop of their own."""
 
@@ -581,14 +590,32 @@ def write_answer(
         workflow = AnswerWorkflow(find, write)
         return await workflow.run(start_event=Asked(question=question, guess=guess))
 
-    return asyncio.run(run())
+    with tracing.step("answer") as step_:
+        step_.write_input(question)
+        step_.note(
+            answer_id=answer_id,
+            prompt_version=PROMPT_VERSION,
+            guessed_name=guess is not None,
+        )
+        written = asyncio.run(run())
+        if written.error is not None:
+            step_.note(status=AnswerStatus.FAILED.value)
+            step_.fail(written.error)
+        elif written.checked is None:
+            step_.note(status=AnswerStatus.NOT_FOUND.value)
+        else:
+            step_.note(status=AnswerStatus.ANSWERED.value)
+            points = [point.model_dump() for point in written.checked.points]
+            step_.write_output({"title": written.checked.title, "points": points})
+        return written
 
 
 def openrouter_writer(client: httpx.Client, api_key: str, models: list[str]) -> Writer:
     model = chat_model(client, api_key, models, DraftAnswer)
 
     def write(messages: Messages) -> Reply[DraftAnswer]:
-        return ask_model(model, messages, DraftAnswer)
+        with tracing.model_call("write answer", messages):
+            return ask_model(model, messages, DraftAnswer)
 
     return write
 
@@ -782,7 +809,7 @@ def ask(
             session.rollback()  # nor while the model writes
             return found
 
-        written = write_answer(body.question, find, write, about.guess)
+        written = write_answer(body.question, find, write, about.guess, answer_id)
     except Exception as exc:
         # Nothing was spent: the model is only asked once there are sources.
         written = Written(item_ids=[], error=exc)

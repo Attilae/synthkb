@@ -61,6 +61,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 - All model calls for answers and specs share a daily spending limit, which is reserved before each call. Admins see the cost per day.
 - Requests to language models only go to providers that do not collect the data. Embeddings and reranking use Voyage directly, which that rule does not cover.
 - Visitors' network addresses are stored as a keyed hash and erased after a day.
+- Langfuse gets the cost, time and outcome of each step in production, never a question, an answer or text of a manual.
 - Text from manuals is marked as data in the prompt, and code checks what comes back.
 - Manuals are copyrighted, so the files stay private. Answers show short quotes with their page.
 
@@ -73,7 +74,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 - There are no automated prompt injection tests yet.
 - Evaluations cost money, so they are run by hand and not in CI.
 
-Next: tracing with Langfuse, and a held-out test set.
+Next: a held-out test set.
 
 ## How answers are written
 
@@ -114,6 +115,17 @@ The workflow replaced a version written without a framework. Both answered 45 qu
 | LlamaIndex | mistral-5-flash | 90/90 | 45/45 | 2.1 s | $0.00021 |
 
 These questions were also used to tune the prompt, so they show that nothing got worse, not how well it does on new ones. The times leave out search. `ai/evals/compare_answers.py` repeats the test.
+
+## Evaluations and tracing
+
+| | Where | What it gets |
+|---|---|---|
+| Evaluations | [Phoenix](https://arize.com/docs/phoenix), on your own computer | everything, to see why an answer was wrong |
+| Production | [Langfuse](https://langfuse.com), in the EU | numbers only |
+
+`docker compose --profile evals up -d phoenix` starts Phoenix at http://localhost:6006. While it runs, `ai/evals/compare_answers.py` and `ai/evals/compare_search.py` save every run there with its model, prompt version and commit, so two runs can be compared question by question. Without it they only print.
+
+Both read OpenTelemetry, so one small module, `ai/src/synthkb/tracing.py`, serves both.
 
 ## Tools for AI assistants
 

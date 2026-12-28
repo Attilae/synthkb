@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from synthkb import tracing
 from synthkb.answers import (
     DEFAULT_MODELS,
     MAX_QUOTE,
@@ -383,6 +384,26 @@ def suggest(
     write: Writer,
 ) -> Suggested:
     """Ask for patches, and once more if none of them passes the checks."""
+    with tracing.step("patches") as step:
+        result = ask_for_patches(sources, quantities, goal, earlier, write)
+        step.note(
+            prompt_version=PROMPT_VERSION,
+            modules=len(quantities),
+            sources=len(sources),
+            patches=len(result.patches),
+        )
+        if result.error is not None:
+            step.fail(result.error)
+        return result
+
+
+def ask_for_patches(
+    sources: list[Source],
+    quantities: dict[int, int],
+    goal: str | None,
+    earlier: list[str],
+    write: Writer,
+) -> Suggested:
     if not sources:
         return Suggested([])
     messages = first_messages(sources, quantities, goal, earlier)
@@ -420,7 +441,8 @@ def openrouter_patch_writer(
 ) -> Writer:
     def write(messages: Messages) -> Reply[DraftPatches]:
         request = chat_request(api_key, models, messages, DraftPatches)
-        return read_reply(client.post(**request), DraftPatches)
+        with tracing.model_call("suggest patches", messages):
+            return read_reply(client.post(**request), DraftPatches)
 
     return write
 

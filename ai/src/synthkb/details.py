@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from synthkb import tracing
 from synthkb.auth import CurrentAdmin, CurrentUser, User
 from synthkb.documents import (
     DatabaseSession,
@@ -97,7 +98,8 @@ def openrouter_reader(
     def read(messages: Messages) -> Reply[ManualDetails]:
         request = chat_request(api_key, models, messages, ManualDetails)
         request["timeout"] = MODEL_SECONDS
-        return read_reply(client.post(**request), ManualDetails)
+        with tracing.model_call("read details", messages):
+            return read_reply(client.post(**request), ManualDetails)
 
     return read
 
