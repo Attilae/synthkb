@@ -15,7 +15,7 @@ const titles = {
   manual: "Manage manual",
   specs: "Check specs",
   requests: "Review requests",
-  people: "Invite people",
+  people: "Manage people",
   usage: "Costs and usage",
 };
 

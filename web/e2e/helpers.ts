@@ -100,7 +100,7 @@ export async function signUp(page: Page, name = "Test Person") {
   return email;
 }
 
-/** There is no page for this yet; the first admin comes from the command line. */
+/** Like the first admin, who comes from the command line. */
 export async function makeAdmin(email: string) {
   await query(`UPDATE "user" SET role = 'admin' WHERE email = $1`, [email]);
 }
