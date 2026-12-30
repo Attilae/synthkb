@@ -57,7 +57,8 @@ test("an admin invites someone, and nobody else can sign up", async ({ page, bro
   const email = `${crypto.randomUUID()}@example.com`;
   await invite(email);
   await expect(page.getByText(`Invitation sent to ${email}.`)).toBeVisible();
-  const row = page.getByRole("listitem").filter({ hasText: email });
+  const waiting = page.getByRole("region", { name: "Not used yet" });
+  const row = waiting.getByRole("listitem").filter({ hasText: email });
   await expect(row).toContainText("works until");
 
   const guest = await (await browser.newContext()).newPage();
@@ -84,6 +85,53 @@ test("an admin invites someone, and nobody else can sign up", async ({ page, bro
   await expect(page.getByRole("listitem").filter({ hasText: other })).toHaveCount(0);
   await page.goto(linkIn(await emailTo(other, "Your invitation")));
   await expect(page.getByRole("heading", { name: "does not work" })).toBeVisible();
+});
+
+test("an admin finds, promotes and blocks someone", async ({ page, browser }) => {
+  const admin = await signUp(page, "Boss");
+  await makeAdmin(admin);
+  // An address of its own, because sign-ins are limited per address.
+  const byte = () => 1 + Math.floor(Math.random() * 254);
+  const extraHTTPHeaders = { "X-Forwarded-For": `10.${byte()}.${byte()}.${byte()}` };
+  const person = await (await browser.newContext({ extraHTTPHeaders })).newPage();
+  const email = await signUp(person, "Kim");
+
+  await page.goto("/review/people");
+  const accounts = page.getByRole("region", { name: "Accounts" });
+  const find = async (text: string) => {
+    await field(page, "Name or email").fill(text);
+    await accounts.getByRole("button", { name: "Search" }).click();
+    await expect(accounts.getByRole("heading", { name: "Accounts (1)" })).toBeVisible();
+  };
+  await find(admin);
+  await expect(accounts.getByText("This is you.")).toBeVisible();
+  await expect(accounts.getByText("Manage Kim")).toHaveCount(0);
+
+  await find(email.toUpperCase());
+  const row = accounts.getByRole("listitem").filter({ hasText: email });
+  await row.getByText("Manage Kim").click();
+  await row.getByRole("button", { name: "Make admin" }).click();
+  await expect(row.getByText("This person is an admin now.")).toBeVisible();
+  await person.goto("/review");
+  await expect(person.getByRole("heading", { name: "Review uploads" })).toBeVisible();
+  await row.getByRole("button", { name: "Remove as admin" }).click();
+  await expect(row.getByText("This person is no longer an admin.")).toBeVisible();
+  await person.goto("/review");
+  await expect(person.getByText("This page could not be found")).toBeVisible();
+
+  await field(page, "Reason for blocking").fill("Uploads spam");
+  await row.getByRole("button", { name: "Block" }).click();
+  await expect(row.getByText("Blocked: Uploads spam")).toBeVisible();
+  await person.goto("/upload");
+  await expect(person).toHaveURL("/sign-in?next=%2Fupload");
+  await signIn(person, email);
+  await expect(person.getByText("This account is blocked.")).toBeVisible();
+
+  await row.getByRole("button", { name: "Unblock" }).click();
+  await expect(row.getByText("This person can sign in again.")).toBeVisible();
+  await signIn(person, email);
+  await expect(person).toHaveURL("/upload");
+  await person.context().close();
 });
 
 test("an address must be confirmed before signing in", async ({ page }) => {

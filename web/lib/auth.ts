@@ -87,5 +87,13 @@ export const auth = betterAuth({
       },
     },
   },
-  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] }), invites()],
+  plugins: [
+    admin({
+      defaultRole: "user",
+      adminRoles: ["admin"],
+      // Only shown after the right password. The reason stays with the admins.
+      bannedUserMessage: "This account is blocked.",
+    }),
+    invites(),
+  ],
 });
