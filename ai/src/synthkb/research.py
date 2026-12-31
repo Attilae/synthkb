@@ -4,6 +4,8 @@
                |
                +-> approve -> agent
 
+If the manuals do not answer the question, web_research.py goes on from there.
+
 The model chooses the tools; code runs them and checks what comes back:
 
 - A spec that no admin confirmed can only be used with an exact quote, and only after
@@ -49,7 +51,7 @@ from synthkb.answers import (
     format_source,
     numbers,
     spec_sources,
-    units,
+    states_limit,
     unproven,
 )
 from synthkb.catalog import list_catalog, matching
@@ -69,6 +71,7 @@ from synthkb.rack import (
 from synthkb.search import search_chunks
 from synthkb.specs import Cited
 from synthkb.spending import reserve, settle
+from synthkb.web_research import Web, WebState, add_web_research, first_web_state
 
 # Calls to the model in one run. A rack of five unconfirmed modules takes about eight.
 MAX_STEPS = 15
@@ -189,9 +192,11 @@ class Result(TypedDict):
     title: str | None
     # Dumped answers.Point objects.
     points: list[dict[str, Any]]
+    # Dumped web_research.WebPoint objects.
+    web_points: NotRequired[list[dict[str, Any]]]
 
 
-class State(TypedDict):
+class State(WebState):
     """Plain data only, so that any checkpointer can save it."""
 
     question: str
@@ -206,7 +211,6 @@ class State(TypedDict):
     refusals: int
     # Why the model was sent back instead of finishing. Once for each reason.
     sent_back: list[Literal["check_rack", "propose_spec"]]
-    cost: float
     model: NotRequired[str | None]
 
 
@@ -222,7 +226,7 @@ def first_state(question: str) -> State:
         steps=0,
         refusals=0,
         sent_back=[],
-        cost=0.0,
+        **first_web_state(),
     )
 
 
@@ -245,11 +249,6 @@ def check_limits(rack: Rack, question: str) -> None:
             raise ToolProblem(
                 f"{value:g} is not in the question. Leave out limits it does not state."
             )
-
-
-def states_limit(question: str) -> bool:
-    found = set().union(*units([question]).values())
-    return bool(found & {"HP", "mA", "A"})
 
 
 def with_decided(modules: list[RackModule], decided: list[Decided]) -> list[RackModule]:
@@ -302,8 +301,10 @@ def create_agent(
     embedders: Embedders,
     model: ChatOpenAI,
     checkpointer: BaseCheckpointSaver,
+    web: Web | None = None,
 ) -> CompiledStateGraph:
-    """Pausing for a person needs a checkpointer, and a thread_id for every run."""
+    """Pausing for a person needs a checkpointer, and a thread_id for every run.
+    Without `web`, a run ends when the manuals do not answer the question."""
     reader = engine.execution_options(postgresql_readonly=True)
     asking = model.bind_tools(
         [
@@ -345,7 +346,7 @@ def create_agent(
         return {
             "messages": [reply],
             "steps": state["steps"] + 1,
-            "cost": state["cost"] + (cost or 0),
+            "cost": cost or 0.0,
             "model": model_name,
         }
 
@@ -414,7 +415,8 @@ def create_agent(
 
     def after_tools(state: State) -> str:
         if state["result"]:
-            return END
+            absent = state["result"]["status"] == "not_found"
+            return "plan" if web and absent else END
         return "approve" if state["pending"] else "agent"
 
     graph = StateGraph(State)
@@ -423,11 +425,16 @@ def create_agent(
     graph.add_node("approve", approve)
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", after_agent, ["tools", END])
-    graph.add_conditional_edges("tools", after_tools, ["approve", "agent", END])
+    after = ["approve", "agent", END]
+    if web:
+        add_web_research(graph, engine, web)
+        after.append("plan")
+    graph.add_conditional_edges("tools", after_tools, after)
     graph.add_edge("approve", "agent")
-    # Each step visits up to three nodes. MAX_STEPS is the limit that ends a run properly.
+    # Each step visits up to three nodes, and the web eight. MAX_STEPS and MAX_ROUNDS
+    # are the limits that end a run properly.
     return graph.compile(checkpointer=checkpointer).with_config(
-        recursion_limit=3 * MAX_STEPS + 5
+        recursion_limit=3 * MAX_STEPS + 15
     )
 
 

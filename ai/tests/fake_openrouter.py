@@ -12,6 +12,7 @@ from synthkb.openrouter import OpenRouterExtractor
 from synthkb.patches import Writer as PatchWriter
 from synthkb.patches import openrouter_patch_writer
 from synthkb.research import research_model
+from synthkb.web_research import Web
 
 FIELDS = {"hp": r"(\d+) ?HP", "current_plus_12v_ma": r"(\d+) ?mA"}
 
@@ -135,7 +136,8 @@ def fake_research_model() -> ChatOpenAI:
         if "unlucky" in question and results and question not in failed:
             failed.add(question)
             return httpx.Response(500)
-        name, hp = re.search(r"(\w+) fit.*?(\d+) HP", question).groups()
+        asked_fit = re.search(r"(\w+) fit.*?(\d+) HP", question)
+        name, hp = asked_fit.groups() if asked_fit else ("nothing", 0)
         found = results and re.search(r'"item_id": (\d+)', results[0])
         item_id = int(found[1]) if found else 0
         rack = {"modules": [{"item_id": item_id}], "rack": {"row_hp": [int(hp)]}}
@@ -148,6 +150,8 @@ def fake_research_model() -> ChatOpenAI:
             proposal |= {"value": int(quote[1]), "quote": quote[0]}
             steps += [("propose_spec", proposal), ("check_rack", rack)]
         steps += [("answer", {"evidence": "stated", "title": "", "points": []})]
+        if not asked_fit:
+            steps = [("answer", {"evidence": "absent", "title": "", "points": []})]
         tool, arguments = steps[min(len(results), len(steps) - 1)]
         call = {"name": tool, "arguments": json.dumps(arguments)}
         message = {
@@ -166,3 +170,36 @@ def fake_research_model() -> ChatOpenAI:
 
     client = httpx.Client(transport=httpx.MockTransport(answer))
     return research_model(client, "fake", ["fake"])
+
+
+def fake_web() -> Web:
+    """Finds one page that repeats the question, but nothing for one with "nowhere"."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        text = body["messages"][1]["content"]
+        message = {"role": "assistant", "content": "Done."}
+        if "tools" in body:
+            page = {"url": "https://www.example.com/forum", "title": "A forum"}
+            page |= {"content": f"Someone asked: {text}"}
+            found = [] if "nowhere" in text else [page]
+            message["annotations"] = [{"url_citation": row} for row in found]
+        else:
+            question = re.search(r"Question: (.*)", text)[1]
+            quote = {"source": 1, "quote": question}
+            point = {"text": "A forum discusses it", "citations": [quote]}
+            replies = {
+                "Plan": {"tasks": [question]},
+                "DraftAnswer": {"evidence": "stated", "title": "Somebody knows"}
+                | {"points": [point]},
+                "Review": {"problems": [], "approved": True},
+            }
+            name = body["response_format"]["json_schema"]["name"]
+            message["content"] = json.dumps(replies[name])
+        choice = {"finish_reason": "stop", "message": message}
+        return httpx.Response(
+            200, json={"model": "fake", "choices": [choice], "usage": {"cost": 0.0001}}
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    return Web(client, "fake", ["fake"])

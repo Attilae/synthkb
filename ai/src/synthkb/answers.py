@@ -382,6 +382,12 @@ def units(texts: Iterable[str]) -> dict[str, set[str | None]]:
     return found
 
 
+def states_limit(question: str) -> bool:
+    """It may ask whether something fits a case or a power supply."""
+    found = set().union(*units([question]).values())
+    return bool(found & {"HP", "mA", "A"})
+
+
 def unproven(text: str, known: list[str]) -> str:
     """Numbers in the text that the sources lack or give in another unit."""
     problems = sorted(numbers([text]) - numbers(known))

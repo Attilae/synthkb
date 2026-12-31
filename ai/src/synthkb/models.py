@@ -88,6 +88,7 @@ class ExpenseKind(StrEnum):
     DETAILS = "details"
     RESEARCH = "research"
     PATCHES = "patches"
+    WEB_RESEARCH = "web_research"
 
 
 class SubmissionStatus(StrEnum):
@@ -502,6 +503,10 @@ class ResearchRun(Record, Base):
     title: Mapped[str | None]
     # Dumped answers.Point objects.
     points: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    # Dumped web_research.WebPoint objects, when the answer is from the web.
+    web_points: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, server_default=text("'[]'")
     )
     # A dumped rack.RackReport.

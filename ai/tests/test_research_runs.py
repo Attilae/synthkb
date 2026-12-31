@@ -16,6 +16,7 @@ from synthkb.embed import embedders_from_env
 from synthkb.models import Document, Expense, ResearchRun
 from synthkb.research import research_model
 from synthkb.research_runs import DAILY_RUNS, MAX_CONTINUES, forget_runs, work
+from synthkb.web_research import Web, web_from_env
 from test_research import QUESTION, Script, finish, items, propose, rack, search
 
 __all__ = ["items"]  # a fixture
@@ -32,6 +33,7 @@ class App:
         client = httpx.Client(transport=httpx.MockTransport(self._answer))
         self.script = script
         self.model = research_model(client, "key", ["first"])
+        self.web: Web | None = None
         self.held: list | None = None
         app = create_app(lambda: None)
 
@@ -44,6 +46,7 @@ class App:
             get_engine: lambda: engine,
             embedders_from_env: lambda: {},
             research_runs.model_from_env: lambda: self.model,
+            web_from_env: lambda: self.web,
             research_runs.starter: lambda: self._start,
         }
         self.http = TestClient(app)

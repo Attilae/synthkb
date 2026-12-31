@@ -59,7 +59,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 ## Cost, privacy and security
 
 - All model calls for answers and specs share a daily spending limit, which is reserved before each call. Admins see the cost per day.
-- Requests to language models only go to providers that do not collect the data. Embeddings and reranking use Voyage directly, which that rule does not cover.
+- Requests to language models only go to providers that do not collect the data. Embeddings and reranking use Voyage directly, and web searches go to Exa. That rule does not cover either of them.
 - Visitors' network addresses are stored as a keyed hash and erased after a day.
 - Langfuse gets the cost, time and outcome of each step in production, never a question, an answer or text of a manual.
 - Text from manuals is marked as data in the prompt, and code checks what comes back.
@@ -69,6 +69,7 @@ These questions were also used to tune the prompt, so the result is not proof of
 
 - It is not online yet. The [deployment](docs/deployment.md) to Railway is prepared, and CI builds and starts the production images.
 - The [research agent](#research-agent) needs an account, because it costs more than an ordinary answer. It answers one question at a time: a second part, next to a rack check for example, can go unanswered.
+- Answers from the web are only as good as the pages they quote, and there is no evaluation of them yet. Exa's excerpts are checked, not the whole pages.
 - Patch ideas for a saved rack are untested suggestions. Code only checks that the manuals name every jack and control, and there is no evaluation of them yet.
 - Scanned manuals are not supported, because there is no OCR.
 - There are no automated prompt injection tests yet.
@@ -158,6 +159,12 @@ flowchart LR
     T -->|unconfirmed spec, with a proven quote| P{{person approves}}
     P --> A
     T -->|answer passes the checks| R([Result])
+    T -->|not in the manuals| W[planner]
+    W --> S1[search the web] & S2[search the web] & S3[search the web]
+    S1 & S2 & S3 --> Y[synthesizer]
+    Y --> V[reviewer]
+    V -->|revise| W
+    V -->|approved| R
 ```
 
 It runs on the `/research` page, where you see its steps and approve, correct or refuse each value. It also runs from the command line:
@@ -169,6 +176,7 @@ cd ai && uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?
 - **Two frameworks, two jobs.** Ordinary answers always take the same steps, so they stay a fixed LlamaIndex workflow. This needs a loop that can pause for a person and go on later, which is what LangGraph is built for.
 - **The model proposes, code checks.** A proposed value needs an exact quote from that product's manual, with the right number and unit. Otherwise nobody is even asked.
 - **Code gives the verdict.** The model cannot say "it fits" when the check does not, and cannot invent the size of a case. An early version let it comment on the result, and it backed a false statement with real quotes, so now only the calculation is shown.
+- **The web comes last.** Only when the manuals do not answer the question does a planner split it into up to three searches that run at the same time. A synthesizer writes a report from the pages, and code checks its quotes and numbers like those of every answer. Then a different model reviews it. A refused report goes back to the planner once, and is never shown. The page says that the answer is from the web and links to its sources.
 - **It can wait, and survive a crash.** Every step is saved in Postgres before the next one costs anything. A run can wait a week for an approval, and goes on after an error or a restart without paying for the earlier steps again. The saved steps are deleted once there is a result.
 - **It is limited.** At most 15 steps, and every step is reserved against the daily budget. A person can start 10 runs a day, one at a time.
 - **Approval is for one question only.** An approved value is never saved as a confirmed spec.
