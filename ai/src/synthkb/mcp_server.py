@@ -63,7 +63,13 @@ def create_server(
     engine: Engine, embedders: Embedders, max_passages: int = 20
 ) -> MCPServer:
     """Without embedders, search uses full-text only and says that it is degraded."""
-    server = MCPServer("synthkb", title="Synth KB", instructions=INSTRUCTIONS)
+    server = MCPServer(
+        "synthkb",
+        title="Synth KB",
+        instructions=INSTRUCTIONS,
+        # Otherwise it sets up logging for the whole process, which is the API's too.
+        log_level=None,
+    )
     # Postgres itself refuses to write, whatever a tool does.
     reader = engine.execution_options(postgresql_readonly=True)
 

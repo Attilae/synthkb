@@ -169,25 +169,47 @@ describe.skipIf(!server)("auth", () => {
     expect(response.status).toBe(404);
   });
 
-  it("knows without a session whether an account may be used", async () => {
-    const { isActive } = await import("./users");
+  it("lets an assistant in only for a tester who still allows it", async () => {
+    const { assistantAccess, setAssistants } = await import("./users");
     const { id } = await signUp("assistant@example.com");
     const pool = auth.options.database as Pool;
-    const block = (banned: boolean, until: string | null = null) =>
-      pool.query(`UPDATE "user" SET banned = $2, "banExpires" = $3 WHERE id = $1`, [
-        id,
-        banned,
-        until,
-      ]);
-    expect(await isActive(id)).toBe(true);
-    await block(true);
-    expect(await isActive(id)).toBe(false);
-    await block(true, "2020-01-01");
-    expect(await isActive(id)).toBe(true);
-    await block(false);
-    await pool.query(`UPDATE "user" SET "emailVerified" = false WHERE id = $1`, [id]);
-    expect(await isActive(id)).toBe(false);
-    expect(await isActive("nobody")).toBe(false);
+    const client = "https://assistant.test/client.json";
+    const access = () => assistantAccess(id, client);
+    const change = (sql: string) => pool.query(`UPDATE "user" SET ${sql} WHERE id = $1`, [id]);
+
+    expect(await access()).toBe("not_a_tester");
+    await setAssistants(id, true);
+    expect(await access()).toBe("disconnected");
+    await pool.query(
+      `INSERT INTO "oauthClient" (id, "clientId", "redirectUris") VALUES ('c1', $1, '[]')`,
+      [client],
+    );
+    await pool.query(
+      `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "createdAt", "updatedAt")
+       VALUES ('c1', $1, $2, '[]', now(), now())`,
+      [client, id],
+    );
+    expect(await access()).toBe("allowed");
+    expect(await assistantAccess(id, "https://other.test/client.json")).toBe("disconnected");
+    await change("banned = true");
+    expect(await access()).toBe("blocked");
+    await change(`"banExpires" = '2020-01-01'`);
+    expect(await access()).toBe("allowed");
+    await change(`"emailVerified" = false`);
+    expect(await access()).toBe("blocked");
+    expect(await assistantAccess("nobody", client)).toBe("blocked");
+    await expect(setAssistants("nobody", true)).rejects.toThrow();
+  });
+
+  it("does not let anyone make themselves a tester", async () => {
+    const body = { name: "Test", email: "tester@example.com", password, assistants: true };
+    await post("/sign-up/email", body);
+    const { cookie } = await signUp("eager@example.com");
+    await post("/update-user", { assistants: true }, cookie);
+    const { rows } = await (auth.options.database as Pool).query(
+      `SELECT FROM "user" WHERE email IN ('tester@example.com', 'eager@example.com') AND assistants`,
+    );
+    expect(rows).toEqual([]);
   });
 
   it("finds accounts by name or email, newest first", async () => {

@@ -72,6 +72,13 @@ export const auth = betterAuth({
       });
     },
   },
+  user: {
+    additionalFields: {
+      // Whether this person may connect assistants to /mcp. Admins decide, on
+      // /review/people; nobody can set it while signing up.
+      assistants: { type: "boolean", required: false, defaultValue: false, input: false },
+    },
+  },
   // Counted in Postgres so the limit holds across server instances.
   rateLimit: {
     storage: "database",

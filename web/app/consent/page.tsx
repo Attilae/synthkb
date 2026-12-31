@@ -30,6 +30,15 @@ async function Consent({ searchParams }: Pick<PageProps<"/consent">, "searchPara
   const { secret } = await auth.$context;
   const expired = <p role="alert">This request has expired. Connect again from your assistant.</p>;
   if (!user || !(await verifyOAuthQueryParams(query.toString(), secret))) return expired;
+  if (!user.assistants) {
+    return (
+      <p>
+        We are still testing this with a few people, and{" "}
+        <strong className="wrap-anywhere">{user.email}</strong> is not one of them yet. You can
+        close this page.
+      </p>
+    );
+  }
   const client = await auth.api
     .getOAuthClientPublic({
       query: { client_id: query.get("client_id") ?? "" },

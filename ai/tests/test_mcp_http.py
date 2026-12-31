@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 
 from synthkb.api import create_app
 from synthkb.embed import embedders_from_env
+from synthkb.mcp_server import create_server
 from test_mcp_server import maths  # noqa: F401
 from tokens import SECRET, auth
 
@@ -69,6 +70,14 @@ def test_errors_say_nothing_about_the_database(client) -> None:
     result = call(client, "find_items", query="maths")
     assert result["isError"]
     assert result["content"][0]["text"] == "Error executing tool find_items"
+
+
+def test_logging_of_the_api_stays_as_it_was(monkeypatch) -> None:
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    create_server(create_engine("postgresql+psycopg://"), {})
+    assert (root.handlers, root.level) == ([], logging.WARNING)
 
 
 def test_the_api_starts_without_a_key_for_embeddings(monkeypatch, caplog) -> None:
