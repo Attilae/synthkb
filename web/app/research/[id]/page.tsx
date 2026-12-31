@@ -6,7 +6,7 @@ import { Evidence } from "@/app/answers/[id]/evidence";
 import { RackReport } from "@/components/rack-report";
 import { errorCode, tryAiFetch } from "@/lib/ai-service";
 import { sourcePage } from "@/lib/catalog";
-import { type Run, stepText } from "@/lib/research";
+import { type Run, searchedWeb, stepText } from "@/lib/research";
 import { requireUser } from "@/lib/session";
 import { itemTitle } from "@/lib/uploads";
 import { Approvals } from "./approvals";
@@ -98,6 +98,24 @@ const messages = {
 };
 
 function Outcome({ run }: { run: Run }) {
+  if (run.status === "answered" && run.web_points.length > 0) {
+    return (
+      <Evidence
+        title={run.title!}
+        note="This is from the web, because the manuals we have don't say. Nobody at Synth KB has checked these pages, so open them before you rely on it."
+        points={run.web_points.map(({ text, citations }) => ({
+          text,
+          quotes: citations.map(({ url, title, quote }) => ({
+            kind: "web",
+            site: new URL(url).hostname.replace(/^www\./, ""),
+            title,
+            quote,
+            href: url,
+          })),
+        }))}
+      />
+    );
+  }
   if (run.status === "answered" && !run.report) {
     const manuals = new Map(run.documents.map((document) => [document.id, document]));
     return (
@@ -157,6 +175,12 @@ function State({ run }: { run: Run }) {
 function stateText(run: Run): { title: string; text?: string } {
   switch (run.status) {
     case "running":
+      if (searchedWeb(run)) {
+        return {
+          title: "Searching the web",
+          text: "The manuals don't say, so the agent looks further. This can take a few minutes. You can leave this page and come back.",
+        };
+      }
       return {
         title: "Reading the manuals",
         text: "This can take a minute. You can leave this page and come back.",
@@ -175,6 +199,14 @@ function stateText(run: Run): { title: string; text?: string } {
       };
     case "answered":
       return { title: run.title! };
+    case "not_found":
+      if (searchedWeb(run)) {
+        return {
+          title: "Nothing we can back up",
+          text: "The manuals we have don't say, and the agent found no web page that clearly does. That doesn't mean the answer is no.",
+        };
+      }
+      return messages.not_found;
     default:
       return messages[run.status];
   }

@@ -100,16 +100,24 @@ def mcp() -> None:
 def research(
     question: Annotated[str, typer.Argument(help="In quotes.")],
 ) -> None:
-    """Answer a question in several steps, and ask you before using unchecked specs."""
+    """Answer a question in several steps, and ask you before using unchecked specs.
+
+    Searches the web if the manuals do not answer it.
+    """
     # Slow to import, and most commands do not need it.
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
 
     from synthkb.research import create_agent, first_state, research_model_from_env
+    from synthkb.web_research import web_from_env
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     agent = create_agent(
-        get_engine(), embedders_from_env(), research_model_from_env(), InMemorySaver()
+        get_engine(),
+        embedders_from_env(),
+        research_model_from_env(),
+        InMemorySaver(),
+        web_from_env(),
     )
     config = {"configurable": {"thread_id": "cli"}}
     step: Any = first_state(question)
@@ -118,6 +126,8 @@ def research(
             for call in (update.get("agent") or {}).get("messages", []):
                 for tool in call.tool_calls:
                     typer.secho(f"  {tool['name']} {tool['args']}", dim=True)
+            for task in (update.get("search") or {}).get("searched", []):
+                typer.secho(f"  search the web: {task}", dim=True)
         state = agent.get_state(config)
         if not state.interrupts:
             break
@@ -153,6 +163,12 @@ def show_result(state: dict[str, Any]) -> None:
         typer.echo(f"- {point['text']}")
         for quote in point["citations"]:
             typer.echo(f"  page {quote['page']}: {quote['quote']}")
+    if web_points := result.get("web_points"):
+        typer.echo("From the web. The manuals do not say it, and nobody checked this.")
+        for point in web_points:
+            typer.echo(f"- {point['text']}")
+            for quote in point["citations"]:
+                typer.echo(f"  {quote['url']}: {quote['quote']}")
     typer.secho(f"{state['steps']} steps, ${state['cost']:.5f}", dim=True)
 
 

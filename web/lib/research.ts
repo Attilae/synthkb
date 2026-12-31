@@ -1,4 +1,4 @@
-// The shapes ai/src/synthkb/research_runs.py returns, and how they read on a page.
+// The shapes ai/src/synthkb/research_runs.py and web_research.py return, and how they read on a page.
 
 import { type CitedManual, MAX_QUESTION, type Point } from "./answers";
 
@@ -54,6 +54,12 @@ export type RackReport = {
   } & Record<SpecField, Cited | null>)[];
 };
 
+/** A statement from the web. Code checked its quotes, but nobody checked the pages. */
+export type WebPoint = {
+  text: string;
+  citations: { url: string; title: string; quote: string }[];
+};
+
 export type RunSummary = {
   id: number;
   question: string;
@@ -67,6 +73,8 @@ export type Run = RunSummary & {
   pending: Proposal[];
   decided: Decided[];
   points: Point[];
+  /** Instead of points, when only the web had the answer. */
+  web_points: WebPoint[];
   report: RackReport | null;
   documents: CitedManual[];
   can_continue: boolean;
@@ -92,6 +100,10 @@ export const specNames: Record<SpecField, string> = {
 
 export const specUnit = (field: SpecField) => (field === "hp" ? "HP" : "mA");
 
+/** The manuals had no answer, so the agent went on to the web. */
+export const searchedWeb = ({ log }: Pick<Run, "log">) =>
+  log.some(({ tool }) => tool === "plan_web");
+
 /** What the agent did in one step. */
 export function stepText({ tool, text, item }: Step): string {
   switch (tool) {
@@ -107,6 +119,18 @@ export function stepText({ tool, text, item }: Step): string {
       return `Found a value${item ? ` for ${item}` : ""} that needs your approval`;
     case "answer":
       return "Put the answer together";
+    case "plan_web":
+      return "Found no answer in the manuals, and planned what to look for on the web";
+    case "search_web":
+      return `Searched the web${text ? `: ${text}` : ""}`;
+    case "write_report":
+      return "Wrote a report from the pages it found";
+    case "no_report":
+      return "Could not back up a report with the pages it found";
+    case "approve_report":
+      return "A second model reviewed the report and found no problems";
+    case "refuse_report":
+      return "A second model reviewed the report and refused it";
     default:
       return "Tried something that did not work";
   }

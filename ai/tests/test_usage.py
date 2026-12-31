@@ -91,6 +91,7 @@ def test_costs_are_added_up_per_day_and_kind(client, engine) -> None:
             "details": 0,
             "research": 0,
             "patches": 0,
+            "web_research": 0,
         }
     )
     assert seen["days"][-3]["date"] == recent.date().isoformat()
@@ -101,6 +102,7 @@ def test_costs_are_added_up_per_day_and_kind(client, engine) -> None:
     assert kinds["details"] == {"kind": "details", "calls": 0, "cost": 0}
     assert seen["everyone"]["spent"] == pytest.approx(0.057)
     assert seen["visitors_limit"] == {"spent": pytest.approx(0.004), "limit": 0.5}
+    assert seen["web_limit"] == {"spent": 0, "limit": 0.5}
 
 
 def test_days_are_in_utc_whatever_the_server_uses(client, engine) -> None:

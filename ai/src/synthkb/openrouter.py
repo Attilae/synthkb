@@ -117,6 +117,35 @@ def chat_request(
     }
 
 
+def search_request(
+    api_key: str, models: list[str], messages: list[dict[str, str]], excluded: list[str]
+) -> dict[str, Any]:
+    """Like chat_request, for a model that searches the web and answers in words.
+
+    Exa is named because it returns excerpts of the pages, which quotes are checked
+    against, and obeys the excluded sites. The search of OpenAI does neither.
+    """
+    parameters = {
+        "engine": "exa",
+        "max_results": 5,
+        # Every search costs $0.007.
+        "max_uses": 2,
+        "max_characters": 2000,
+        "excluded_domains": excluded,
+    }
+    return {
+        "url": URL,
+        "headers": {"Authorization": f"Bearer {api_key}"},
+        "timeout": TIMEOUT_SECONDS,
+        "json": {
+            **routing(models),
+            "max_tokens": MAX_TOKENS,
+            "messages": messages,
+            "tools": [{"type": "openrouter:web_search", "parameters": parameters}],
+        },
+    }
+
+
 def read_reply(response: httpx.Response, output: type[Output]) -> Reply[Output]:
     response.raise_for_status()
     body = response.json()
