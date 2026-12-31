@@ -7,6 +7,7 @@ with one of ours, like for every other route.
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -15,6 +16,7 @@ from starlette.requests import Request
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from synthkb.assistants import limit_calls, may_embed
 from synthkb.auth import bearer, current_user
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
@@ -35,7 +37,9 @@ class SignedIn:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         app = self.app
         try:
-            current_user(await bearer(Request(scope)))
+            request = Request(scope)
+            # limit_calls reads it from the same scope.
+            request.state.user_id = current_user(await bearer(request)).id
         except HTTPException as exc:
             app = JSONResponse({"detail": exc.detail}, exc.status_code, exc.headers)
         await app(scope, receive, send)
@@ -51,7 +55,14 @@ async def serve_mcp(app: FastAPI) -> AsyncIterator[None]:
     except RuntimeError as exc:
         logger.warning("MCP search will only match words: %s", exc)
         found = {}
-    server = create_server(get_engine(), found, max_passages=MAX_PASSAGES)
+    engine = get_engine()
+    server = create_server(
+        engine,
+        found,
+        max_passages=MAX_PASSAGES,
+        may_embed=partial(may_embed, engine),
+        middleware=[limit_calls(engine)],
+    )
     tools = server.streamable_http_app(
         # Each request stands alone, so a deploy or a second replica cuts nobody off.
         stateless_http=True,

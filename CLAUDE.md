@@ -88,7 +88,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `racks`, `patch_suggestions`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `racks`, `patch_suggestions`, `expenses`, `assistant_calls` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -206,7 +206,10 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Nothing may print to stdout, which carries the protocol. Logs go to stderr.
 - `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
 - `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
-- Searches embed the question, which costs money and is not counted, like `GET /search`.
+- With `kb mcp`, searches embed the question, which costs money and is not counted, like `GET /search`.
+- `assistants.py` limits `/mcp`: 200 calls in 24 hours per person, 100 of them searches, counted in `assistant_calls` before they run. The worker deletes the rows after a day (`forget_calls`). A new tool goes in `TOOLS`, or it is counted and logged as `unknown`.
+- Searches through `/mcp` reserve `ExpenseKind.ASSISTANT_SEARCH`. When the daily budget is used up, they match words only.
+- The log says which tool ran, how it ended and how long it took. Never log or save what was asked, or who asked.
 
 ### Racks and patch suggestions
 

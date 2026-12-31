@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from synthkb import tracing
 from synthkb.answers import forget_addresses
+from synthkb.assistants import forget_calls
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
 from synthkb.extract import ManualPage
@@ -193,8 +194,8 @@ def worker(
 ) -> None:
     """Publish approved documents, email voters, and extract specs.
 
-    Also erases the hashed addresses of visitors after a day, and the saved steps of
-    research that nobody went on with for a week.
+    Also erases the hashed addresses of visitors and the calls of assistants after a
+    day, and the saved steps of research that nobody went on with for a week.
     """
     from synthkb.research_runs import forget_runs  # slow to import
 
@@ -215,6 +216,7 @@ def worker(
         read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
         forget_addresses(engine)
+        forget_calls(engine)
         forget_runs(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
@@ -229,6 +231,7 @@ def worker(
                 return
             if time.monotonic() >= next_fill:
                 forget_addresses(engine)
+                forget_calls(engine)
                 forget_runs(engine)
                 filling = fill_embeddings(engine, embedders)
                 next_fill = time.monotonic() + FILL_SECONDS

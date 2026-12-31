@@ -2,8 +2,8 @@
 
 The expected cost is saved before a call and corrected afterwards. So calls that
 run at the same time cannot pass the limit together, and one that fails halfway
-still counts. Embeddings are not included: only an admin's approval causes them,
-and a whole manual costs less than a cent.
+still counts. Embeddings are not included, except for searches of assistants: only an
+admin's approval causes the others, and a whole manual costs less than a cent.
 
 Visitors without an account share a smaller limit inside it, so that bots cannot use
 up the answers of people who have one. Research on the web has one as well, because a
@@ -40,6 +40,8 @@ EXPECTED = {
     ExpenseKind.WEB_RESEARCH: 0.02,
     # Passages of up to 12 manuals, and written twice at most.
     ExpenseKind.PATCHES: 0.02,
+    # The vector of one question of at most 500 characters.
+    ExpenseKind.ASSISTANT_SEARCH: 0.00003,
 }
 # Voyage does not state a price per call: 100 passages are about 21,000 tokens.
 RERANK_COST = 0.0005

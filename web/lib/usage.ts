@@ -1,6 +1,6 @@
 // The shape ai/src/synthkb/usage.py returns.
 
-export type ExpenseKind = "answer" | "visitor_answer" | "specs" | "details" | "research" | "patches" | "web_research";
+export type ExpenseKind = "answer" | "visitor_answer" | "specs" | "details" | "research" | "patches" | "web_research" | "assistant_search";
 
 export type UsageDay = {
   date: string;

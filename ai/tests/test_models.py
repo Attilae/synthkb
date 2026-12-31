@@ -35,6 +35,7 @@ TABLES = {
     "request_votes",
     "ingestion_jobs",
     "answers",
+    "assistant_calls",
     "expenses",
     "manual_readings",
     "racks",
