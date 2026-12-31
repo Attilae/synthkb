@@ -201,6 +201,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Assistants elsewhere use `/mcp` of the web app (`web/app/mcp/route.ts`), which signs them in with OAuth (`mcp()` in `lib/auth.ts`, `/consent`) and forwards to `/mcp` of the API (`mcp_http.py`) with our own token, always with the role `user`. The API's route is added when it starts, so it is not in `/openapi.json`.
 - Only testers may connect assistants: `user.assistants`, off by default, which admins switch on `/review/people`, also for themselves.
 - A token of an assistant lives for an hour, so `/mcp` checks the account, that switch and the consent on every call (`assistantAccess` in `lib/users.ts`). Without a consent it answers 401, so that the assistant asks the person again.
+- `/assistants` has the steps to connect and the connected apps (`lib/connections.ts`). Only testers see it, and people who still have a connection. It repeats the limits of `assistants.py`. Disconnecting deletes the tokens along with the consent, because Better Auth keeps them.
 - An assistant is only allowed `manuals:read`. Don't add the scope `openid`: it gives away names and addresses. Keep open client registration off; assistants name themselves with a public document (CIMD).
 - Its connection is read-only in Postgres, so a tool that writes fails. `test_tools_cannot_write` proves it.
 - Nothing may print to stdout, which carries the protocol. Logs go to stderr.

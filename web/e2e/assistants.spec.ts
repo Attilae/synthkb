@@ -44,7 +44,10 @@ async function choose(page: Page, button: string): Promise<URLSearchParams> {
   return new URL(page.url()).searchParams;
 }
 
-async function tokenFor(client: string, code: string): Promise<string> {
+async function tokensFor(
+  client: string,
+  code: string,
+): Promise<{ access_token: string; refresh_token: string }> {
   const response = await fetch(`${webUrl}/api/auth/oauth2/token`, {
     method: "POST",
     body: new URLSearchParams({
@@ -57,8 +60,19 @@ async function tokenFor(client: string, code: string): Promise<string> {
     }),
   });
   expect(response.status).toBe(200);
-  return (await response.json()).access_token;
+  return response.json();
 }
+
+const refreshToken = (client: string, token: string) =>
+  fetch(`${webUrl}/api/auth/oauth2/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: client,
+      refresh_token: token,
+      resource: `${webUrl}/mcp`,
+    }),
+  });
 
 const find = (token: string, name: string) =>
   fetch(`${webUrl}/mcp`, {
@@ -95,6 +109,9 @@ test("a tester connects an assistant, which stops when they or an admin say so",
   await page.goto(authorize(client));
   await expect(page.getByText("is not one of them yet")).toBeVisible();
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+  await page.goto("/assistants");
+  await expect(page.getByRole("heading", { name: "This page could not be found" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Assistants", exact: true })).toHaveCount(0);
 
   const admin = await adminPage(browser);
   await admin.goto(`/review/people?q=${email}`);
@@ -110,7 +127,8 @@ test("a tester connects an assistant, which stops when they or an admin say so",
   await expect(page.getByText("E2E Assistant")).toBeVisible();
   const back = await choose(page, "Allow");
   expect(back.get("state")).toBe("e2e");
-  const token = await tokenFor(client, back.get("code")!);
+  const tokens = await tokensFor(client, back.get("code")!);
+  const token = tokens.access_token;
 
   await expect(async () => {
     const found = await (await find(token, name)).json();
@@ -126,7 +144,15 @@ test("a tester connects an assistant, which stops when they or an admin say so",
   await expect(row.getByRole("button", { name: "Stop assistants" })).toBeVisible();
   expect((await find(token, name)).status).toBe(200);
 
-  await query(`DELETE FROM "oauthConsent" WHERE "clientId" = $1`, [client]);
+  await page.goto("/");
+  await page.getByRole("link", { name: "Assistants", exact: true }).click();
+  await expect(page.getByText(`synthkb ${webUrl}/mcp`)).toBeVisible();
+  // The header stays on one row on a tablet, also with this extra link.
+  await page.setViewportSize({ width: 768, height: 1024 });
+  expect((await page.getByRole("banner").boundingBox())!.height).toBeLessThan(70);
+  await page.getByRole("button", { name: "Disconnect E2E Assistant" }).click();
+  await expect(page.getByText("Nothing yet.")).toBeVisible();
+  expect((await refreshToken(client, tokens.refresh_token)).status).toBe(400);
   const disconnected = await find(token, name);
   expect(disconnected.status).toBe(401);
   expect(disconnected.headers.get("www-authenticate")).toContain("resource_metadata=");

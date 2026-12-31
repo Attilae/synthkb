@@ -201,6 +201,38 @@ describe.skipIf(!server)("auth", () => {
     await expect(setAssistants("nobody", true)).rejects.toThrow();
   });
 
+  it("disconnects one assistant of one person", async () => {
+    const { disconnect, listConnections } = await import("./connections");
+    const pool = auth.options.database as Pool;
+    const [a, b] = [await signUp("one@example.com"), await signUp("two@example.com")];
+    for (const client of ["app-1", "app-2"]) {
+      await pool.query(
+        `INSERT INTO "oauthClient" (id, "clientId", name, "redirectUris") VALUES ($1, $1, $1, '[]')`,
+        [client],
+      );
+      for (const { id } of [a, b]) {
+        await pool.query(
+          `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "createdAt", "updatedAt")
+           VALUES ($1 || $2, $1, $2, '[]', now(), now())`,
+          [client, id],
+        );
+        await pool.query(
+          `INSERT INTO "oauthRefreshToken" (id, token, "clientId", "userId", scopes, "createdAt", "expiresAt")
+           VALUES ($1 || $2, $1 || $2, $1, $2, '[]', now(), now())`,
+          [client, id],
+        );
+      }
+    }
+    await disconnect(a.id, "app-1");
+    const names = async (id: string) => (await listConnections(id)).map(({ name }) => name);
+    expect(await names(a.id)).toEqual(["app-2"]);
+    expect(await names(b.id)).toEqual(["app-2", "app-1"]);
+    const { rows } = await pool.query(
+      `SELECT "clientId", "userId" FROM "oauthRefreshToken" WHERE "clientId" = 'app-1'`,
+    );
+    expect(rows).toEqual([{ clientId: "app-1", userId: b.id }]);
+  });
+
   it("does not let anyone make themselves a tester", async () => {
     const body = { name: "Test", email: "tester@example.com", password, assistants: true };
     await post("/sign-up/email", body);
