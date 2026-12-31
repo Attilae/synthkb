@@ -18,6 +18,7 @@ from synthkb.extract import (
     validate_extracted,
 )
 from synthkb.manuals import router as manuals_router
+from synthkb.mcp_http import serve_mcp
 from synthkb.patches import router as patches_router
 from synthkb.picture_routes import router as pictures_router
 from synthkb.racks import router as racks_router
@@ -37,7 +38,7 @@ REQUIRED_SETTINGS = ("AUTH_TOKEN_SECRET", "DATABASE_URL", "S3_BUCKET")
 def create_app(
     get_extractor: Callable[[], Extractor], timeout: float = 30
 ) -> FastAPI:
-    app = FastAPI()
+    app = FastAPI(lifespan=serve_mcp)
     app.include_router(answers_router)
     app.include_router(catalog_router)
     app.include_router(details_router)

@@ -197,7 +197,10 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 
 `kb mcp` (`mcp_server.py`) serves `find_items`, `get_specs`, `search_manuals` and `check_rack` over stdio. `rack.py` holds the arithmetic and knows nothing about MCP.
 
-- There is no sign-in: it runs on the computer of someone who has the database settings. Don't serve it over HTTP without adding one.
+- `kb mcp` has no sign-in: it runs on the computer of someone who has the database settings.
+- Assistants elsewhere use `/mcp` of the web app (`web/app/mcp/route.ts`), which signs them in with OAuth (`mcp()` in `lib/auth.ts`, `/consent`) and forwards to `/mcp` of the API (`mcp_http.py`) with our own token, always with the role `user`. The API's route is added when it starts, so it is not in `/openapi.json`.
+- A token of an assistant lives for an hour, so `/mcp` looks the account up on every call.
+- An assistant is only allowed `manuals:read`. Don't add the scope `openid`: it gives away names and addresses. Keep open client registration off; assistants name themselves with a public document (CIMD).
 - Its connection is read-only in Postgres, so a tool that writes fails. `test_tools_cannot_write` proves it.
 - Nothing may print to stdout, which carries the protocol. Logs go to stderr.
 - `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.

@@ -1,7 +1,7 @@
 """Read-only MCP tools over the published manuals and confirmed specs.
 
-Runs over stdio for the person who starts it, with their own database settings, so
-there is no sign-in. Don't serve it over HTTP without adding one.
+`kb mcp` serves them over stdio to the person who starts it, with their own database
+settings, so there is no sign-in here. mcp_http.py adds one for assistants elsewhere.
 """
 
 from typing import Annotated
@@ -59,7 +59,9 @@ Words = Annotated[
 ]
 
 
-def create_server(engine: Engine, embedders: Embedders) -> MCPServer:
+def create_server(
+    engine: Engine, embedders: Embedders, max_passages: int = 20
+) -> MCPServer:
     """Without embedders, search uses full-text only and says that it is degraded."""
     server = MCPServer("synthkb", title="Synth KB", instructions=INSTRUCTIONS)
     # Postgres itself refuses to write, whatever a tool does.
@@ -92,7 +94,7 @@ def create_server(engine: Engine, embedders: Embedders) -> MCPServer:
     def search_manuals(
         question: Words,
         item_id: int | None = None,
-        limit: Annotated[int, Field(ge=1, le=20)] = 8,
+        limit: Annotated[int, Field(ge=1, le=max_passages)] = 8,
     ) -> SearchResponse:
         """Search the manuals, by words and by meaning. Returns passages with pages.
 
