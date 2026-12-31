@@ -101,6 +101,8 @@ Filling in the forms, extracting specs, answers, patch suggestions and research 
 
   The last ones must be `429`. If all are `401`, visitors can choose their own address and the limit does not hold.
 
+- Assistants: allow your own account at `/review/people`, follow the steps at `/assistants` in Claude, and ask it for the width of a module. Then disconnect it and ask again: it must want to sign in. Claude calls from its own servers, so this only works on the public address.
+
 ## Releasing a change
 
 Merge `develop` into `main` and push. Railway waits for CI, builds, runs the migrations, and switches over when the new version is healthy. If any of that fails, the old version keeps running.
@@ -116,6 +118,7 @@ After changing `.railway/railway.ts`, run `railway config plan` and `railway con
 - **A manual that must go**: withdraw it at `/review`. That keeps the PDF in the bucket. To remove the PDF as well, choose "Edit or delete this manual" there. Backups of Postgres keep its text until they expire.
 - **A bad answer**: Langfuse shows which step failed and how long it took. It has no text, only `answer_id`, which is the `id` in the table `answers`.
 - **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD`, `VISITOR_LIMIT_USD` for people without an account, or `WEB_RESEARCH_LIMIT_USD` for research on the web, in `.railway/railway.ts`.
+- **An assistant that uses too much**: choose "Stop assistants" for that person at `/review/people`. It works at once. `railway logs --service api` shows which tools ran, but not for whom; the table `assistant_calls` does, for a day.
 - **Bots**: remove `TURNSTILE_SITE_KEY` from the web service and redeploy. Visitors then have to sign in to ask. To close sign-up as well, set `OPEN_SIGN_UP` to `"false"`.
 
 ## Backups

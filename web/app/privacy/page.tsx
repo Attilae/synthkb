@@ -26,6 +26,14 @@ const sections = [
     ],
   },
   {
+    title: "Assistants you connect",
+    text: [
+      "When you connect an assistant, such as Claude, we save which one it is and that you allowed it. It does not get your name, your email address or your questions on this site.",
+      "To limit how much it uses, we save which tool it used and when. We delete that after a day. Disconnecting an assistant deletes its access at once. We do not save what it searched for, but we send that to a company that runs AI models, to search the manuals.",
+      "What we answer goes to the assistant, and the company behind it handles that by its own rules.",
+    ],
+  },
+  {
     title: "Who reads your questions",
     text: [
       "Your question is sent to companies that run AI models, to search the manuals and write the answer. For patch suggestions we send the modules of your rack and what you wish for. We do not send your name or email address with either. Leave personal details out of your questions.",

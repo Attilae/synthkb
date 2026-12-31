@@ -71,9 +71,11 @@ async function Account() {
   }
   return (
     <>
+      {user.assistants && <NavLink href="/assistants">Assistants</NavLink>}
       <NavLink href="/upload">Upload</NavLink>
       {user.role === "admin" && <NavLink href="/review">Review</NavLink>}
-      <span className="flex min-h-11 items-center text-muted max-md:mt-2 max-md:border-t max-md:border-line max-md:pt-2 md:max-w-40">
+      {/* On tablets it would push the links onto a second row. */}
+      <span className="flex min-h-11 items-center text-muted max-md:mt-2 max-md:border-t max-md:border-line max-md:pt-2 md:max-lg:hidden lg:max-w-40">
         <span className="truncate">{user.name}</span>
       </span>
       <SignOutButton />

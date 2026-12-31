@@ -92,6 +92,7 @@ def test_costs_are_added_up_per_day_and_kind(client, engine) -> None:
             "research": 0,
             "patches": 0,
             "web_research": 0,
+            "assistant_search": 0,
         }
     )
     assert seen["days"][-3]["date"] == recent.date().isoformat()

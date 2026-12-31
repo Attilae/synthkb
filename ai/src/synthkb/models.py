@@ -89,6 +89,7 @@ class ExpenseKind(StrEnum):
     RESEARCH = "research"
     PATCHES = "patches"
     WEB_RESEARCH = "web_research"
+    ASSISTANT_SEARCH = "assistant_search"
 
 
 class SubmissionStatus(StrEnum):
@@ -589,6 +590,22 @@ class Expense(Record, Base):
     __table_args__ = (
         CheckConstraint("cost >= 0", name="cost_not_negative"),
         Index("ix_expenses_created_at", "created_at"),
+    )
+
+
+class AssistantCall(Record, Base):
+    """A tool that an assistant used, only to count it; see assistants.py.
+
+    Never what was asked. The worker deletes it after a day.
+    """
+
+    __tablename__ = "assistant_calls"
+
+    user_id: Mapped[str]
+    tool: Mapped[str]
+
+    __table_args__ = (
+        Index("ix_assistant_calls_user_id_created_at", "user_id", "created_at"),
     )
 
 

@@ -29,6 +29,7 @@ const kinds: [ExpenseKind, string, string][] = [
   ["research", "Research agent", "#e87ba4"],
   ["patches", "Patch suggestions", "#008300"],
   ["web_research", "Web research", "#4a3aa7"],
+  ["assistant_search", "Assistant searches", "#e34948"],
 ];
 
 const outcomes = [
@@ -262,7 +263,8 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
         <p className="max-w-[75ch] text-label text-muted">
           Days are in UTC. Costs include an estimate for sorting the passages of each answer, and
           the expected cost where a call failed. The model averages leave that estimate out. Making
-          manuals and questions searchable is not counted; it costs less than a cent per manual.
+          manuals and questions searchable is only counted for assistants; it costs less than a
+          cent per manual.
         </p>
       </div>
     </>

@@ -145,6 +145,8 @@ claude mcp add synthkb -- uv run --directory "$PWD/ai" --env-file "$PWD/.env" kb
 
 Run that in the root of the repository, then ask: "Do two Maths and a Morphagene fit in 84 HP, and is 500 mA at +12V enough?" `VOYAGE_API_KEY` is optional here; without it, search only matches words.
 
+The same tools are online at `/mcp` of the website, for people without the repository. Their assistant signs in with OAuth, and they allow it on a consent page. The page `/assistants` has the steps, and a button to disconnect. For now an admin chooses who may do this, on `/review/people`. Each person gets 200 calls in 24 hours, 100 of them searches.
+
 The assistant picks the modules, and code does the arithmetic. `check_rack` never takes a missing value for zero: it answers `unknown` and names the modules whose manuals do not give it.
 
 ## Research agent

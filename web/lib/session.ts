@@ -7,7 +7,7 @@ import { auth } from "./auth";
 import { signInPath } from "./next-path";
 import { toRole, type Role } from "./roles";
 
-export type CurrentUser = { id: string; name: string; email: string; role: Role };
+export type CurrentUser = { id: string; name: string; email: string; role: Role; assistants: boolean };
 
 /**
  * Checked against the database on every request, so a role change or ban takes
@@ -17,8 +17,8 @@ export type CurrentUser = { id: string; name: string; email: string; role: Role 
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return null;
-  const { id, name, email, role } = session.user;
-  return { id, name, email, role: toRole(role) };
+  const { id, name, email, role, assistants } = session.user;
+  return { id, name, email, role: toRole(role), assistants: assistants === true };
 });
 
 /** Sends visitors to sign in, and then back to this page. */

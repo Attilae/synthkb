@@ -14,6 +14,38 @@ export async function userNames(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map(({ id, name }) => [id, name]));
 }
 
+export type AssistantAccess = "allowed" | "blocked" | "not_a_tester" | "disconnected";
+
+/**
+ * Whether this app may still act for this person. Its token lives for an hour, so every
+ * call asks the database.
+ */
+export async function assistantAccess(userId: string, clientId: string): Promise<AssistantAccess> {
+  const { rows } = await (auth.options.database as Pool).query<{
+    active: boolean;
+    tester: boolean;
+    consented: boolean;
+  }>(
+    `SELECT "emailVerified" AND NOT coalesce(banned AND ("banExpires" IS NULL OR "banExpires" > now()), false) AS active,
+       coalesce(assistants, false) AS tester,
+       EXISTS (SELECT FROM "oauthConsent" WHERE "userId" = "user".id AND "clientId" = $2) AS consented
+     FROM "user" WHERE id = $1`,
+    [userId, clientId],
+  );
+  if (!rows[0]?.active) return "blocked";
+  if (!rows[0].tester) return "not_a_tester";
+  return rows[0].consented ? "allowed" : "disconnected";
+}
+
+/** Whether someone may connect assistants. Turning it off stops connected ones at once. */
+export async function setAssistants(userId: string, allowed: boolean): Promise<void> {
+  const { rowCount } = await (auth.options.database as Pool).query(
+    `UPDATE "user" SET assistants = $2, "updatedAt" = now() WHERE id = $1`,
+    [userId, allowed],
+  );
+  if (rowCount !== 1) throw new Error("there is no such account");
+}
+
 export type Account = {
   id: string;
   name: string;
@@ -23,6 +55,8 @@ export type Account = {
   role: Role;
   blocked: boolean;
   blockReason: string | null;
+  /** May connect assistants. */
+  assistants: boolean;
 };
 
 export const ACCOUNTS_PER_PAGE = 50;
@@ -42,6 +76,7 @@ export async function listAccounts(
   const [{ rows }, count] = await Promise.all([
     pool.query<Omit<Account, "role"> & { role: string | null }>(
       `SELECT id, name, email, "emailVerified", "createdAt", role, "banReason" AS "blockReason",
+         coalesce(assistants, false) AS assistants,
          coalesce(banned AND ("banExpires" IS NULL OR "banExpires" > now()), false) AS blocked
        ${matches} ORDER BY "createdAt" DESC, id LIMIT $2 OFFSET $3`,
       [search, ACCOUNTS_PER_PAGE, (page - 1) * ACCOUNTS_PER_PAGE],

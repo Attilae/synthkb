@@ -146,6 +146,7 @@ function Accounts({
                 account.role === "admin" ? "Admin" : "User",
                 `joined ${day.format(account.createdAt)}`,
                 !account.emailVerified && "address not confirmed",
+                account.assistants && "can connect assistants",
               ]
                 .filter(Boolean)
                 .join(", ")}
@@ -155,16 +156,15 @@ function Accounts({
                 Blocked{account.blockReason && `: ${account.blockReason}`}
               </p>
             )}
-            {account.id === you ? (
-              <p className="text-muted">This is you.</p>
-            ) : (
-              <AccountActions
-                id={account.id}
-                name={account.name}
-                isAdmin={account.role === "admin"}
-                blocked={account.blocked}
-              />
-            )}
+            {account.id === you && <p className="text-muted">This is you.</p>}
+            <AccountActions
+              id={account.id}
+              name={account.name}
+              isYou={account.id === you}
+              isAdmin={account.role === "admin"}
+              blocked={account.blocked}
+              assistants={account.assistants}
+            />
           </li>
         ))}
       </ul>
