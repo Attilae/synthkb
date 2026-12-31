@@ -14,6 +14,16 @@ export async function userNames(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map(({ id, name }) => [id, name]));
 }
 
+/** For calls without a session. Blocking someone or deleting the account ends these too. */
+export async function isActive(id: string): Promise<boolean> {
+  const { rowCount } = await (auth.options.database as Pool).query(
+    `SELECT FROM "user" WHERE id = $1 AND "emailVerified"
+       AND NOT coalesce(banned AND ("banExpires" IS NULL OR "banExpires" > now()), false)`,
+    [id],
+  );
+  return rowCount === 1;
+}
+
 export type Account = {
   id: string;
   name: string;

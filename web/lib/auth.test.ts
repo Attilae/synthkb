@@ -141,6 +141,55 @@ describe.skipIf(!server)("auth", () => {
     expect((await signIn("blocked@example.com")).status).toBe(200);
   });
 
+  it("tells assistants where to sign in, and lets nobody register one", async () => {
+    const read = async (path: string) => {
+      const response = await auth.handler(new Request(origin + path));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await read("/.well-known/oauth-protected-resource/mcp")).toMatchObject({
+      resource: `${origin}/mcp`,
+      authorization_servers: [`${origin}/api/auth`],
+      scopes_supported: ["manuals:read"],
+    });
+    const server = await read("/.well-known/oauth-authorization-server/api/auth");
+    expect(server.client_id_metadata_document_supported).toBe(true);
+    // No "openid", which would give away names and addresses.
+    expect(server.scopes_supported).toEqual(["manuals:read", "offline_access"]);
+    expect(server.registration_endpoint).toBeUndefined();
+    const client = { redirect_uris: ["https://assistant.test/callback"] };
+    expect((await post("/oauth2/register", client)).status).toBe(403);
+  });
+
+  it("does not sign tokens for sessions, which use the same keys", async () => {
+    const { cookie } = await signUp("token@example.com");
+    const response = await auth.handler(
+      new Request(`${origin}/api/auth/token`, { headers: { Cookie: cookie } }),
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("knows without a session whether an account may be used", async () => {
+    const { isActive } = await import("./users");
+    const { id } = await signUp("assistant@example.com");
+    const pool = auth.options.database as Pool;
+    const block = (banned: boolean, until: string | null = null) =>
+      pool.query(`UPDATE "user" SET banned = $2, "banExpires" = $3 WHERE id = $1`, [
+        id,
+        banned,
+        until,
+      ]);
+    expect(await isActive(id)).toBe(true);
+    await block(true);
+    expect(await isActive(id)).toBe(false);
+    await block(true, "2020-01-01");
+    expect(await isActive(id)).toBe(true);
+    await block(false);
+    await pool.query(`UPDATE "user" SET "emailVerified" = false WHERE id = $1`, [id]);
+    expect(await isActive(id)).toBe(false);
+    expect(await isActive("nobody")).toBe(false);
+  });
+
   it("finds accounts by name or email, newest first", async () => {
     const { ACCOUNTS_PER_PAGE, listAccounts } = await import("./users");
     const pool = auth.options.database as Pool;
