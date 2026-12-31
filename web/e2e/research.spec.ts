@@ -83,3 +83,20 @@ test("a run that stopped goes on where it was", async ({ page }) => {
   await expect(heading(page, "Not certain: width")).toBeVisible();
   await expect(page.getByText("Not stated")).toBeVisible();
 });
+
+test("what the manuals do not say is looked up on the web", async ({ page }) => {
+  await signUp(page);
+  const question = `Who designed the panel of ${randomUUID().slice(0, 8)}?`;
+  await ask(page, question);
+  await expect(heading(page, "Somebody knows")).toBeVisible();
+  await expect(page.getByText("This is from the web")).toBeVisible();
+  await expect(page.getByRole("figure")).toContainText(question);
+  await expect(page.getByRole("link", { name: "Open this page" })).toHaveAttribute(
+    "href",
+    "https://www.example.com/forum",
+  );
+  await expect(page.getByText(`Searched the web: ${question}`)).toBeVisible();
+
+  await ask(page, "Who is nowhere to be found?");
+  await expect(heading(page, "Nothing we can back up")).toBeVisible();
+});

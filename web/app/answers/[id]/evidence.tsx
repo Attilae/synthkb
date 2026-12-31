@@ -5,16 +5,14 @@ import { flushSync } from "react-dom";
 import { linkClass, outlineButtonClass } from "@/components/styles";
 import { rate } from "../actions";
 
-export type Quote = {
-  kind: "passage" | "spec";
-  page: number;
-  quote: string;
-  item: string;
-  href?: string;
-};
+export type Quote =
+  | { kind: "passage" | "spec"; page: number; quote: string; item: string; href?: string }
+  | { kind: "web"; site: string; title: string; quote: string; href: string };
 
 type Props = {
   title: string;
+  /** What to know before reading it. */
+  note?: string;
   points: { text: string; quotes: Quote[] }[];
   /** For the question whether it helped. */
   rating?: { answerId: number; saved: boolean | null };
@@ -28,7 +26,7 @@ const keepUnits = (text: string) => text.replace(/(\d) (?=[A-Za-z%]{1,3}\b)/g, "
  * is below its statement. On a wide screen the same element moves to the side, so there
  * is never a second copy for a screen reader.
  */
-export function Evidence({ title, points, rating }: Props) {
+export function Evidence({ title, note, points, rating }: Props) {
   const [picked, setPicked] = useState({ point: 0, quote: 0 });
 
   function pick(button: HTMLElement, choice: typeof picked) {
@@ -44,23 +42,26 @@ export function Evidence({ title, points, rating }: Props) {
       style={{ "--rows": 2 * points.length } as CSSProperties}
       className="mx-auto grid w-full max-w-[1400px] gap-x-16 px-6 py-10 [overflow-anchor:none] *:min-w-0 lg:grid-cols-2 lg:grid-rows-[repeat(var(--rows),auto)_1fr] lg:*:col-start-1"
     >
-      <h1 className="heading text-4xl wrap-break-word sm:text-5xl">{keepUnits(title)}</h1>
+      <div>
+        <h1 className="heading text-4xl wrap-break-word sm:text-5xl">{keepUnits(title)}</h1>
+        {note && <p className="mt-5 max-w-[60ch] border-l-4 border-foreground pl-4">{note}</p>}
+      </div>
       {points.map(({ text, quotes }, point) => {
         const shown = point === picked.point ? quotes[picked.quote] : undefined;
         return (
           <Fragment key={point}>
             <p className="mt-6 max-w-[60ch] text-lg wrap-break-word">
               {keepUnits(text)}{" "}
-              {quotes.map(({ page }, quote) => (
+              {quotes.map((source, quote) => (
                 <button
                   key={quote}
                   type="button"
-                  aria-label={`Show the quote from page ${page}`}
+                  aria-label={`Show the quote from ${source.kind === "web" ? source.site : `page ${source.page}`}`}
                   aria-pressed={point === picked.point && quote === picked.quote}
                   onClick={(event) => pick(event.currentTarget, { point, quote })}
-                  className="mr-1.5 min-h-7 rounded border border-foreground px-2 align-baseline text-sm font-bold whitespace-nowrap aria-pressed:bg-panel pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                  className="mr-1.5 min-h-7 rounded border border-foreground px-2 align-baseline max-w-full truncate text-sm font-bold whitespace-nowrap aria-pressed:bg-panel pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                 >
-                  p. {page}
+                  {source.kind === "web" ? source.site : `p. ${source.page}`}
                 </button>
               ))}
             </p>
@@ -79,7 +80,8 @@ export function Evidence({ title, points, rating }: Props) {
   );
 }
 
-function QuoteFigure({ quote: { kind, page, quote, item, href } }: { quote: Quote }) {
+function QuoteFigure({ quote: source }: { quote: Quote }) {
+  const { kind, quote, href } = source;
   return (
     <figure className="max-lg:mt-4">
       <blockquote className="rounded-md bg-panel p-6 text-xl font-medium wrap-break-word max-sm:p-5 max-sm:text-lg">
@@ -87,7 +89,15 @@ function QuoteFigure({ quote: { kind, page, quote, item, href } }: { quote: Quot
       </blockquote>
       <figcaption className="mt-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 max-lg:mt-2">
         <span className="wrap-anywhere">
-          <strong>Page {page}</strong>, {item} manual
+          {source.kind === "web" ? (
+            <>
+              <strong>{source.site}</strong>, {source.title}
+            </>
+          ) : (
+            <>
+              <strong>Page {source.page}</strong>, {source.item} manual
+            </>
+          )}
           {kind === "spec" && (
             <span className="block text-muted">
               A saved spec that an admin checked against this page.
@@ -101,7 +111,7 @@ function QuoteFigure({ quote: { kind, page, quote, item, href } }: { quote: Quot
             rel="noreferrer"
             className={`${linkClass} pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center`}
           >
-            Open page {page} at the maker
+            {source.kind === "web" ? "Open this page" : `Open page ${source.page} at the maker`}
           </a>
         )}
       </figcaption>

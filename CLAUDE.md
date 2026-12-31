@@ -227,8 +227,14 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
 - `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
 - Limits of a case or supply must be numbers in the question (`check_limits`).
+- `web_research.py` adds the nodes `plan`, `search` (in parallel), `synthesize` and `review` for a run that ends in `not_found`. A `failed` run or a rack check never goes there. Without a `Web`, `create_agent` leaves them out.
+- Sources from the web are the excerpts in the `url_citation` annotations, never what the searching model says. Keep the engine `exa`: native search returns no excerpts to check quotes against, and OpenAI's ignores `excluded_domains`, which keeps ModularGrid out.
+- `check_report` runs `check` of `answers.py` on them. If the question states HP, mA or A, that number proves nothing and the title is a fixed one, because the model added up widths against its instructions. The reviewer starts with the last of `OPENROUTER_ANSWER_MODELS`, so that no model reviews itself. Never show a report it refused.
+- What the web says stays in `research_runs.web_points` and never goes to `items`. The page must keep saying that nobody checked it.
+- Web calls reserve `ExpenseKind.WEB_RESEARCH`, which has its own limit (`WEB_RESEARCH_LIMIT_USD`) inside `DAILY_LIMIT_USD`. `plan` only starts a round that fits the budget; otherwise the run stays `not_found`.
+- Parallel searches write `cost`, `pages` and `searched` together, so nodes return what to add, not the new total.
 - Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
-- Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
+- Every model call about the manuals reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
 - Keep the state plain data, because the Postgres checkpointer saves it. That creates its own tables (`checkpoint*`), which our migrations must not touch. `migrations/env.py` sets them up after every upgrade.
 - `research_runs` holds what the page shows. A run works in a thread pool of the API, and `durability="sync"` saves each step before the next one costs money. The saved steps are deleted with the result, or after a week by the worker (`forget_runs`).
 - `attempt` is the fencing value: whoever goes on with a run raises it, and `save` refuses writes with an older one. A run that is `running` but untouched for `STALE` has lost its process. It counts as `paused` and can go on.

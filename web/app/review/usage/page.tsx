@@ -28,6 +28,7 @@ const kinds: [ExpenseKind, string, string][] = [
   ["details", "Upload forms", "#eda100"],
   ["research", "Research agent", "#e87ba4"],
   ["patches", "Patch suggestions", "#008300"],
+  ["web_research", "Web research", "#4a3aa7"],
 ];
 
 const outcomes = [
@@ -164,7 +165,7 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
           <h2 id="limits" className="heading text-2xl">
             Last 24 hours
           </h2>
-          <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-2">
+          <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
             <LimitMeter
               label="Everyone"
               {...usage.everyone}
@@ -174,6 +175,11 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
               label="Visitors without an account"
               {...usage.visitors_limit}
               full="Close to the limit. At the limit, visitors are asked to sign in."
+            />
+            <LimitMeter
+              label="Web research"
+              {...usage.web_limit}
+              full="Close to the limit. At the limit, research only reads the manuals."
             />
           </div>
         </section>

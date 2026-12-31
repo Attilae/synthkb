@@ -115,7 +115,7 @@ After changing `.railway/railway.ts`, run `railway config plan` and `railway con
 - **Going back**: choose an older deployment of the service in the dashboard and roll back. This does not undo a migration.
 - **A manual that must go**: withdraw it at `/review`. That keeps the PDF in the bucket. To remove the PDF as well, choose "Edit or delete this manual" there. Backups of Postgres keep its text until they expire.
 - **A bad answer**: Langfuse shows which step failed and how long it took. It has no text, only `answer_id`, which is the `id` in the table `answers`.
-- **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD`, or `VISITOR_LIMIT_USD` for people without an account, in `.railway/railway.ts`.
+- **Costs**: the review pages show what the models cost in the last 24 hours. Change `DAILY_LIMIT_USD`, `VISITOR_LIMIT_USD` for people without an account, or `WEB_RESEARCH_LIMIT_USD` for research on the web, in `.railway/railway.ts`.
 - **Bots**: remove `TURNSTILE_SITE_KEY` from the web service and redeploy. Visitors then have to sign in to ask. To close sign-up as well, set `OPEN_SIGN_UP` to `"false"`.
 
 ## Backups

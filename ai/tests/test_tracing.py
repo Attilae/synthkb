@@ -16,6 +16,7 @@ from synthkb.answers import Source, openrouter_writer, write_answer
 from synthkb.details import openrouter_reader
 from synthkb.extract import ManualPage
 from synthkb.patches import openrouter_patch_writer, suggest
+from synthkb.web_research import Review, Web
 
 QUESTION = "secret-question about the LFO"
 MANUAL = "secret-manual text: the LFO runs at 7Hz"
@@ -119,9 +120,15 @@ def test_langfuse_never_gets_what_people_manuals_or_models_wrote(sent) -> None:
     suggest([SOURCE], {1: 1}, QUESTION, [REPLY], patches)
     asyncio.run(fake_extractor().extract([ManualPage(page=1, text=MANUAL)]))
 
+    web = Web(client(REPLY), "key", ["maker/model"])
+    web.search(QUESTION)
+    with pytest.raises(ValueError):
+        web.ask("review report", MANUAL, QUESTION, Review)
+
     spans = sent()
     names = {span.name for span in spans}
     assert {"read details", "suggest patches", "patches", "extract specs"} <= names
+    assert {"search the web", "review report"} <= names
     assert "secret" not in everything(spans)
     assert not any(span.events for span in spans)
     failed = [span for span in spans if span.name == "answer" and not span.status.is_ok]

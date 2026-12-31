@@ -50,6 +50,7 @@ from synthkb.research import (
     research_model_from_env,
 )
 from synthkb.spending import LimitReached, can_spend
+from synthkb.web_research import Web, WebPoint, web_from_env
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ router = APIRouter()
 
 
 class Step(BaseModel):
-    """One tool call, for the list of what the agent did."""
+    """One tool call or step on the web, for the list of what the agent did."""
 
     tool: str
     text: str | None = None
@@ -129,10 +130,24 @@ def steps_of(session: Session, reply: AIMessage) -> list[Step]:
     return steps
 
 
+def web_steps(node: str, done: dict[str, Any]) -> list[Step]:
+    if node == "search":
+        return [Step(tool="search_web", text=text) for text in done["searched"]]
+    if node == "plan" and done["tasks"]:
+        return [Step(tool="plan_web")]
+    # Without a cost, nothing was found that could be written about.
+    if node == "synthesize" and "cost" in done:
+        return [Step(tool="write_report" if done["draft"] else "no_report")]
+    if node == "review":
+        return [Step(tool="approve_report" if "result" in done else "refuse_report")]
+    return []
+
+
 def work(
     engine: Engine,
     embedders: Embedders,
     model: ChatOpenAI,
+    web: Web,
     run_id: int,
     attempt: int,
     decisions: list[dict[str, Any]] | None = None,
@@ -144,7 +159,7 @@ def work(
             checkpointer(engine) as saver,
         ):
             step.note(run_id=run_id, attempt=attempt)
-            proceed(engine, saver, embedders, model, run_id, attempt, decisions)
+            proceed(engine, saver, embedders, model, web, run_id, attempt, decisions)
     except Superseded:
         logger.warning("research run %s went on elsewhere", run_id)
     except Exception as exc:
@@ -164,11 +179,12 @@ def proceed(
     saver: PostgresSaver,
     embedders: Embedders,
     model: ChatOpenAI,
+    web: Web,
     run_id: int,
     attempt: int,
     decisions: list[dict[str, Any]] | None,
 ) -> None:
-    agent = create_agent(engine, embedders, model, saver)
+    agent = create_agent(engine, embedders, model, saver, web)
     thread = thread_of(run_id)
     save(engine, run_id, attempt)
     with Session(engine) as session:
@@ -183,18 +199,24 @@ def proceed(
         step = Command(resume=decisions) if decisions is not None else None
     # Without an answer, a run that waits for one can only show its question again.
     if step is not None or not before.interrupts:
+        cost = before.values.get("cost", 0.0)
         # sync: a step is saved before the next one costs anything.
         for update_ in agent.stream(
             step, thread, stream_mode="updates", durability="sync"
         ):
-            done = update_.get("agent") or {}
-            with Session(engine) as session:
-                for reply in done.get("messages", []):
-                    log += [row.model_dump() for row in steps_of(session, reply)]
-            values = {"log": log}
-            if "cost" in done:
-                values |= {"cost": done["cost"], "model": done["model"]}
-            save(engine, run_id, attempt, **values)
+            values: dict[str, Any] = {}
+            for node, done in update_.items():
+                if not isinstance(done, dict):
+                    continue  # an interrupt
+                if node == "agent":
+                    with Session(engine) as session:
+                        for reply in done["messages"]:
+                            log += [row.model_dump() for row in steps_of(session, reply)]
+                    values["model"] = done["model"]
+                else:
+                    log += [row.model_dump() for row in web_steps(node, done)]
+                cost += done.get("cost", 0.0)
+            save(engine, run_id, attempt, log=log, cost=cost, **values)
 
     after = agent.get_state(thread)
     state = after.values
@@ -216,6 +238,7 @@ def proceed(
         status=ResearchStatus(result["status"]),
         title=result["title"],
         points=result["points"],
+        web_points=result.get("web_points", []),
         report=state["report"],
         pending=[],
         decided=state["decided"],
@@ -272,9 +295,10 @@ class Background:
         engine: Annotated[Engine, Depends(get_engine)],
         embedders: Annotated[Embedders, Depends(embedders_from_env)],
         model: Annotated[ChatOpenAI, Depends(model_from_env)],
+        web: Annotated[Web, Depends(web_from_env)],
     ) -> None:
         self._start = start
-        self._parts = (engine, embedders, model)
+        self._parts = (engine, embedders, model, web)
 
     def __call__(self, run: ResearchRun, decisions: list[dict] | None = None) -> None:
         self._start(work, *self._parts, run.id, run.attempt, decisions)
@@ -301,6 +325,8 @@ class RunPage(RunSummary):
     pending: list[Proposal]
     decided: list[Decided]
     points: list[Point]
+    # Instead of points, when the manuals did not say it and the web did.
+    web_points: list[WebPoint]
     report: RackReport | None
     # The published manuals that anything above cites.
     documents: list[CitedManual]
@@ -431,6 +457,7 @@ def view_run(run_id: int, user: CurrentUser, session: DatabaseSession) -> RunPag
         pending=run.pending,
         decided=run.decided,
         points=points,
+        web_points=run.web_points,
         report=report,
         documents=[CitedManual.model_validate(document) for document in documents],
         can_continue=run.continued < MAX_CONTINUES,

@@ -48,6 +48,7 @@ export default defineRailway(({ shared }) => {
     DAILY_LIMIT_USD: "1",
     // The part of it that visitors without an account may use.
     VISITOR_LIMIT_USD: "0.25",
+    WEB_RESEARCH_LIMIT_USD: "0.5",
     // Numbers about each answer, without any text. Nothing is sent while these are empty.
     LANGFUSE_SECRET_KEY: shared.LANGFUSE_SECRET_KEY,
     LANGFUSE_PROJECT_ID: shared.LANGFUSE_PROJECT_ID,

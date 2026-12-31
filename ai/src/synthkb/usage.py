@@ -22,7 +22,7 @@ from synthkb.models import (
     Request,
     Submission,
 )
-from synthkb.spending import daily_limit, spent, visitor_limit
+from synthkb.spending import daily_limit, spent, visitor_limit, web_limit
 
 # An answer still pending after this was interrupted and will never finish.
 UNFINISHED = timedelta(minutes=10)
@@ -68,6 +68,7 @@ class Askers(BaseModel):
 class Usage(BaseModel):
     everyone: Limit
     visitors_limit: Limit
+    web_limit: Limit
     # Oldest first, days without any use included.
     days: list[Day]
     kinds: list[KindUsage]
@@ -176,6 +177,9 @@ def view_usage(
         everyone=Limit(spent=spent(session), limit=daily_limit()),
         visitors_limit=Limit(
             spent=spent(session, ExpenseKind.VISITOR_ANSWER), limit=visitor_limit()
+        ),
+        web_limit=Limit(
+            spent=spent(session, ExpenseKind.WEB_RESEARCH), limit=web_limit()
         ),
         days=list(by_day.values()),
         kinds=list(kinds.values()),

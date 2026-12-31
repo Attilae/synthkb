@@ -17,7 +17,8 @@ export default function ResearchPage() {
           <h1 className="heading text-4xl sm:text-5xl">Will it fit your rack?</h1>
           <p className="mt-3 mb-6 max-w-[60ch] text-lg">
             Name your modules and the size or power of your case. An AI agent looks the numbers up
-            in the manuals, and asks you before it uses one that nobody has checked.
+            in the manuals, and asks you before it uses one that nobody has checked. Ask it other
+            questions too: if the manuals don’t say, it searches the web.
           </p>
           {/* As tall as the form, so that nothing moves when it arrives. */}
           <div className="min-h-40 sm:min-h-22">
