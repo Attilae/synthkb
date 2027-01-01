@@ -1,5 +1,6 @@
 """Hybrid search over published manuals: full-text and vector, merged by rank."""
 
+from collections.abc import Collection
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -58,15 +59,18 @@ class SearchResponse(BaseModel):
     degraded: bool
 
 
-def published_chunks(*columns, item_id: int | None = None) -> Select:
-    """The only way into chunks for readers. Every search starts from this."""
+def published_chunks(*columns, items: Collection[int] | None = None) -> Select:
+    """The only way into chunks for readers. Every search starts from this.
+
+    `items` limits it to the manuals of these.
+    """
     query = (
         select(*columns)
         .select_from(Chunk)
         .join(Document, Document.id == Chunk.document_id)
         .where(Document.status == DocumentStatus.PUBLISHED)
     )
-    return query if item_id is None else query.where(Document.item_id == item_id)
+    return query if items is None else query.where(Document.item_id.in_(items))
 
 
 def any_word(question: str) -> ColumnElement:
@@ -97,7 +101,7 @@ def search_chunks(
     question: str,
     embedding: tuple[str, list[float]] | None,
     *,
-    item_id: int | None = None,
+    items: Collection[int] | None = None,
     limit: int = 10,
 ) -> list[SearchResult]:
     """`embedding` is the question's vector and the Chunk column to compare it with."""
@@ -113,7 +117,7 @@ def search_chunks(
     words = any_word(question)
     rank = text_rank(words)
     matches = (
-        published_chunks(Chunk.id, rank.label("rank"), item_id=item_id)
+        published_chunks(Chunk.id, rank.label("rank"), items=items)
         .join(Item, Item.id == Document.item_id)
         .where(Chunk.search_vector.bool_op("@@")(words))
         .order_by(rank.desc(), Chunk.id)
@@ -133,7 +137,7 @@ def search_chunks(
         column = getattr(Chunk, name)
         distance = column.cosine_distance(vector)
         nearest = (
-            published_chunks(Chunk.id, distance.label("distance"), item_id=item_id)
+            published_chunks(Chunk.id, distance.label("distance"), items=items)
             .where(column.is_not(None))
             .order_by(distance)
             .limit(CANDIDATES)
@@ -155,7 +159,7 @@ def search_chunks(
         .subquery()
     )
     rows = session.execute(
-        published_chunks(Chunk, Document, Item, fused.c.score, item_id=item_id)
+        published_chunks(Chunk, Document, Item, fused.c.score, items=items)
         .join(Item, Item.id == Document.item_id)
         .join(fused, fused.c.id == Chunk.id)
         .options(
@@ -200,7 +204,8 @@ def search(
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> SearchResponse:
     embedding = embed_query(embedders, q)
+    items = None if item_id is None else [item_id]
     return SearchResponse(
-        results=search_chunks(session, q, embedding, item_id=item_id, limit=limit),
+        results=search_chunks(session, q, embedding, items=items, limit=limit),
         degraded=embedding is None,
     )

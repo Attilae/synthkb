@@ -202,6 +202,16 @@ function Selected({
             )}
           </div>
         )}
+        {submission.status !== "pending_review" && (
+          <Link
+            href={`/review/manuals/${document.id}`}
+            className={`${outlineButtonClass} self-start`}
+          >
+            {["rejected", "withdrawn"].includes(document.status)
+              ? "Delete this manual"
+              : "Edit or delete this manual"}
+          </Link>
+        )}
         {submission.status === "approved" && document.status !== "withdrawn" && (
           <Withdraw submissionId={submission.id} documentId={document.id} />
         )}

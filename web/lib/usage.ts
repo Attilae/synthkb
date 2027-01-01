@@ -1,6 +1,6 @@
 // The shape ai/src/synthkb/usage.py returns.
 
-export type ExpenseKind = "answer" | "visitor_answer" | "specs" | "details" | "research";
+export type ExpenseKind = "answer" | "visitor_answer" | "specs" | "details" | "research" | "patches" | "web_research" | "assistant_search";
 
 export type UsageDay = {
   date: string;
@@ -16,6 +16,7 @@ type Askers = { people: number; questions: number };
 export type Usage = {
   everyone: Limit;
   visitors_limit: Limit;
+  web_limit: Limit;
   days: UsageDay[];
   kinds: { kind: ExpenseKind; calls: number; cost: number }[];
   models: { model: string; questions: number; cost: number; median_ms: number | null }[];

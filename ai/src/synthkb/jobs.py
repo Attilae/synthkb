@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import Engine, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from synthkb.chunk import chunk_pages
+from synthkb.chunk import Chunking, chunk_pages, with_item_name
 from synthkb.embed import (
     BATCH_SIZE,
     Embedders,
@@ -29,6 +29,7 @@ from synthkb.models import (
     DocumentStatus,
     ExpenseKind,
     IngestionJob,
+    Item,
     JobKind,
     JobStatus,
 )
@@ -57,6 +58,10 @@ class Claim:
     document_id: int
     sha256: str
     attempt: int
+    chunking: Chunking
+    item_id: int | None
+    # Maker and name.
+    item: str
 
 
 def has_active_job(
@@ -68,6 +73,14 @@ def has_active_job(
         IngestionJob.status.in_(ACTIVE),
     )
     return session.scalar(query) is not None
+
+
+def chunking_of(document: Document) -> Chunking:
+    if document.chunk_characters is None or document.chunk_overlap is None:
+        return Chunking()
+    return Chunking(
+        characters=document.chunk_characters, overlap=document.chunk_overlap
+    )
 
 
 def _fail(job: IngestionJob, document: Document, error: str) -> None:
@@ -105,6 +118,7 @@ def claim_job(
     )
     while job := session.scalar(query):
         document = session.get_one(Document, job.document_id, with_for_update=True)
+        item = document.item
         published = document.status is DocumentStatus.PUBLISHED
         if document.status in (DocumentStatus.WITHDRAWN, DocumentStatus.REJECTED) or (
             job.kind is JobKind.SPECS and not published
@@ -120,7 +134,14 @@ def claim_job(
             if not published:
                 document.status = DocumentStatus.PROCESSING
             claim = Claim(
-                job.id, job.kind, document.id, document.sha256, job.attempts
+                job.id,
+                job.kind,
+                document.id,
+                document.sha256,
+                job.attempts,
+                chunking_of(document),
+                document.item_id,
+                f"{item.maker} {item.name}" if item else "",
             )
             session.commit()
             return claim
@@ -155,8 +176,9 @@ def read_manual(claim: Claim, storage: Storage) -> list[ManualPage]:
 def build_chunks(
     claim: Claim, storage: Storage, embedders: Embedders
 ) -> list[Chunk]:
-    parts = chunk_pages(read_manual(claim, storage))
-    vectors = embed_documents(embedders, [part.text for part in parts])
+    parts = chunk_pages(read_manual(claim, storage), claim.chunking)
+    texts = [with_item_name(claim.item, part.text) for part in parts]
+    vectors = embed_documents(embedders, texts)
     return [
         Chunk(
             document_id=claim.document_id,
@@ -179,6 +201,10 @@ def publish(session: Session, claim: Claim, chunks: list[Chunk]) -> None:
         _fail(job, document, f"document is {document.status}")
     else:
         session.execute(delete(Chunk).where(Chunk.document_id == document.id))
+        if document.item_id != claim.item_id:
+            # Moved meanwhile, so the vectors carry the wrong name.
+            for chunk in chunks:
+                chunk.embedding = chunk.openai_embedding = None
         session.add_all(chunks)
         document.status = DocumentStatus.PUBLISHED
         fulfil_matching(session, document.item_id)
@@ -257,35 +283,46 @@ def run_next_job(
     return True
 
 
-def fill_embeddings(engine: Engine, embedders: Embedders) -> Iterator[bool]:
+def fill_embeddings(
+    engine: Engine, embedders: Embedders, *, again: bool = False
+) -> Iterator[bool]:
     """Embed published chunks that a provider missed, one batch per step.
 
-    Chunks lack a vector when the provider was down during ingestion, or was
-    added later. The caller can run waiting jobs between steps.
+    Chunks lack a vector when the provider was down during ingestion or was added
+    later, or when their manual moved to another item. With `again`, chunks that
+    have one get a new one. The caller can run waiting jobs between steps.
     """
     for name, embedder in embedders.items():
         column = getattr(Chunk, name)
         after = 0
         while True:
             with Session(engine) as session:
+                query = published_chunks(
+                    Chunk.id, Chunk.text, Document.item_id, Item.maker, Item.name
+                ).join(Item, Item.id == Document.item_id)
+                if not again:
+                    query = query.where(column.is_(None))
                 rows = session.execute(
-                    published_chunks(Chunk.id, Chunk.text)
-                    .where(column.is_(None), Chunk.id > after)
-                    .order_by(Chunk.id)
-                    .limit(BATCH_SIZE)
+                    query.where(Chunk.id > after).order_by(Chunk.id).limit(BATCH_SIZE)
                 ).all()
             if not rows:
                 break
             after = rows[-1].id
             try:
-                vectors = embedder.embed_documents([row.text for row in rows])
+                vectors = embedder.embed_documents(
+                    [with_item_name(f"{row.maker} {row.name}", row.text) for row in rows]
+                )
                 with Session(engine) as session:
-                    # A rerun may have replaced these chunks. Ids are never
-                    # reused, so that updates nothing.
+                    # A rerun may have replaced these chunks, or the manual moved
+                    # to another item. Ids are never reused, so that updates nothing.
                     for row, vector in zip(rows, vectors, strict=True):
                         session.execute(
                             update(Chunk)
-                            .where(Chunk.id == row.id)
+                            .where(
+                                Chunk.id == row.id,
+                                Chunk.document_id == Document.id,
+                                Document.item_id == row.item_id,
+                            )
                             .values({name: vector})
                             .execution_options(synchronize_session=False)
                         )

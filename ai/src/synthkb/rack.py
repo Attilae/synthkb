@@ -91,8 +91,14 @@ class UnknownItems(Exception):
         super().__init__(f"no published item with id {', '.join(map(str, item_ids))}")
 
 
-def load_modules(session: Session, picks: Iterable[Pick]) -> list[RackModule]:
-    """The picks in their order, the same item only once. Raises UnknownItems."""
+def load_modules(
+    session: Session, picks: Iterable[Pick], missing_ok: bool = False
+) -> list[RackModule]:
+    """The picks in their order, the same item only once.
+
+    Raises UnknownItems, or with missing_ok keeps items without a published manual as
+    modules that nothing is known about, so that no total looks complete.
+    """
     quantities: dict[int, int] = {}
     for pick in picks:
         quantities[pick.item_id] = quantities.get(pick.item_id, 0) + pick.quantity
@@ -104,7 +110,8 @@ def load_modules(session: Session, picks: Iterable[Pick]) -> list[RackModule]:
         )
     ):
         published.setdefault(item_id, set()).add(document_id)
-    if missing := [item_id for item_id in quantities if item_id not in published]:
+    missing = [item_id for item_id in quantities if item_id not in published]
+    if missing and not missing_ok:
         raise UnknownItems(missing)
     items = {
         item.id: item
@@ -112,6 +119,19 @@ def load_modules(session: Session, picks: Iterable[Pick]) -> list[RackModule]:
     }
     modules = []
     for item_id, quantity in quantities.items():
+        if item_id not in published:
+            modules.append(
+                RackModule(
+                    item_id=item_id,
+                    # Anyone can check a rack, so the real name must not come out.
+                    name=f"Item {item_id}, no longer available",
+                    quantity=quantity,
+                    document_id=None,
+                    hp=None,
+                    **dict.fromkeys(RAILS.values()),
+                )
+            )
+            continue
         item = items[item_id]
         confirmed = confirmed_specs(item, published[item_id])
         specs = confirmed or ItemSpecs()

@@ -16,6 +16,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
@@ -23,7 +24,10 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from recording import Experiment, Run, recorder
+from synthkb import tracing
 from synthkb.answers import (
+    PROMPT_VERSION,
     Unsupported,
     find_sources,
     mentioned_items,
@@ -96,6 +100,7 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--no-rerank", action="store_true")
     args = parser.parse_args()
+    record = recorder()
     engine = get_engine()
     if engine.url.database != "evals":
         parser.error("DATABASE_URL must name a database called evals")
@@ -108,6 +113,7 @@ def main() -> None:
 
     found: list = []
     recall = {"asked": 0, "found": 0, "text only": 0}
+    pages_found = {}
     for row in QUESTIONS:
         with Session(engine) as session:
             about = mentioned_items(session, row["question"])
@@ -118,33 +124,61 @@ def main() -> None:
         if "pages" in row:
             document_id = documents[row["manual"]]
             recall["asked"] += 1
-            recall["found"] += any(
+            pages_found[row["question"]] = any(
                 source.document_id == document_id and source.page in row["pages"]
                 for source in sources
             )
+            recall["found"] += pages_found[row["question"]]
         found.append((row, sources, about.guess))
     print(f"retrieval: {recall}")
 
     client = httpx.Client()
+    experiments = []
     for model in args.models:
         write = openrouter_writer(client, os.environ["OPENROUTER_API_KEY"], [model])
 
-        def answer(job, write=write):
-            row, sources, guess = job
-            start = time.monotonic()
+        def answer(numbered, write=write):
+            number, (row, sources, guess) = numbered
+            began, start = datetime.now(UTC), time.monotonic()
             # Every model gets the same sources, so they were found before.
-            written = write_answer(row["question"], lambda: (sources, []), write, guess)
+            with tracing.step("evaluation") as step:
+                written = write_answer(
+                    row["question"], lambda: (sources, []), write, guess
+                )
             if isinstance(written.error, Unsupported):
                 problem = f"failed the checks: {written.error}"
             elif written.error is not None:
                 problem = f"error: {written.error!r}"
             else:
                 problem = judge(row, written, documents.get(row.get("manual")))
-            return row, problem, time.monotonic() - start, written.cost or 0
+            took = time.monotonic() - start
+            right = "answered right" if row.get("answerable", True) else "refused right"
+            scores = {right: (float(problem is None), problem)}
+            if row["question"] in pages_found:
+                scores["page found"] = (float(pages_found[row["question"]]), None)
+            if written.cost is not None:
+                # Phoenix would estimate it from a price list of its own.
+                scores["cost in US dollars"] = (written.cost, None)
+            title = written.checked.title if written.checked else None
+            points = written.checked.points if written.checked else []
+            run = Run(
+                question=row["question"],
+                output={
+                    "title": title or "Not in the manuals",
+                    "points": [point.model_dump() for point in points],
+                },
+                start=began,
+                end=began + timedelta(seconds=took),
+                scores=scores,
+                repetition=number // len(found) + 1,
+                trace_id=step.trace_id,
+                error=None if written.error is None else repr(written.error),
+            )
+            return row, problem, took, written.cost or 0, run
 
         with ThreadPoolExecutor(8) as pool:
-            results = list(pool.map(answer, found * args.runs))
-        times = sorted(seconds for *_, seconds, _ in results)
+            results = list(pool.map(answer, enumerate(found * args.runs)))
+        times = sorted(seconds for _, _, seconds, *_ in results)
         for answerable, label in ((True, "answered right"), (False, "refused right")):
             rows = [
                 problem
@@ -154,11 +188,20 @@ def main() -> None:
             print(f"{model}: {rows.count(None)}/{len(rows)} {label}")
         print(
             f"  median {times[len(times) // 2]:.1f} s, slowest {times[-1]:.1f} s,"
-            f" ${sum(cost for *_, cost in results) / len(results):.5f} each"
+            f" ${sum(cost for *_, cost, _ in results) / len(results):.5f} each"
         )
         for row, problem, *_ in results:
             if problem:
                 print(f"  - {row['question']} {problem}")
+        settings = {
+            "model": model,
+            "prompt_version": PROMPT_VERSION,
+            "reranked": not args.no_rerank,
+        }
+        runs = [run for *_, run in results]
+        experiments.append(Experiment(model, settings, runs))
+    if record:
+        record.save("answers", QUESTIONS, experiments, args.runs)
 
 
 if __name__ == "__main__":

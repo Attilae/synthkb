@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { checkRows, type Decided, type RackReport, stepText } from "./research";
+import { checkRows, type Decided, type RackReport, searchedWeb, stepText } from "./research";
 
 const check = { status: "not_checked", used: 0, available: null, not_stated: [] } as const;
 
@@ -48,4 +48,11 @@ it("says what a step did, also when the model called something unknown", () => {
     "Searched the Make Noise Maths manual: How wide?",
   );
   expect(stepText({ tool: "rm", text: null, item: null })).toBe("Tried something that did not work");
+});
+
+it("knows when a run went on to the web", () => {
+  const step = (tool: string) => ({ tool, text: null, item: null });
+  expect(searchedWeb({ log: [step("search_manuals"), step("answer")] })).toBe(false);
+  expect(searchedWeb({ log: [step("answer"), step("plan_web")] })).toBe(true);
+  expect(stepText({ ...step("search_web"), text: "Plaits chip" })).toBe("Searched the web: Plaits chip");
 });

@@ -12,7 +12,9 @@ import typer
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from synthkb import tracing
 from synthkb.answers import forget_addresses
+from synthkb.assistants import forget_calls
 from synthkb.database import get_engine
 from synthkb.embed import embedders_from_env
 from synthkb.extract import ManualPage
@@ -99,16 +101,24 @@ def mcp() -> None:
 def research(
     question: Annotated[str, typer.Argument(help="In quotes.")],
 ) -> None:
-    """Answer a question in several steps, and ask you before using unchecked specs."""
+    """Answer a question in several steps, and ask you before using unchecked specs.
+
+    Searches the web if the manuals do not answer it.
+    """
     # Slow to import, and most commands do not need it.
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
 
     from synthkb.research import create_agent, first_state, research_model_from_env
+    from synthkb.web_research import web_from_env
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     agent = create_agent(
-        get_engine(), embedders_from_env(), research_model_from_env(), InMemorySaver()
+        get_engine(),
+        embedders_from_env(),
+        research_model_from_env(),
+        InMemorySaver(),
+        web_from_env(),
     )
     config = {"configurable": {"thread_id": "cli"}}
     step: Any = first_state(question)
@@ -117,6 +127,8 @@ def research(
             for call in (update.get("agent") or {}).get("messages", []):
                 for tool in call.tool_calls:
                     typer.secho(f"  {tool['name']} {tool['args']}", dim=True)
+            for task in (update.get("search") or {}).get("searched", []):
+                typer.secho(f"  search the web: {task}", dim=True)
         state = agent.get_state(config)
         if not state.interrupts:
             break
@@ -152,7 +164,26 @@ def show_result(state: dict[str, Any]) -> None:
         typer.echo(f"- {point['text']}")
         for quote in point["citations"]:
             typer.echo(f"  page {quote['page']}: {quote['quote']}")
+    if web_points := result.get("web_points"):
+        typer.echo("From the web. The manuals do not say it, and nobody checked this.")
+        for point in web_points:
+            typer.echo(f"- {point['text']}")
+            for quote in point["citations"]:
+                typer.echo(f"  {quote['url']}: {quote['quote']}")
     typer.secho(f"{state['steps']} steps, ${state['cost']:.5f}", dim=True)
+
+
+@app.command()
+def reembed() -> None:
+    """Replace the vectors of every published manual. Costs money.
+
+    Needed once after a change to what is embedded. Search keeps working meanwhile,
+    and running it again is safe.
+    """
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for _ in fill_embeddings(get_engine(), embedders_from_env(), again=True):
+        pass
 
 
 @app.command()
@@ -163,13 +194,14 @@ def worker(
 ) -> None:
     """Publish approved documents, email voters, and extract specs.
 
-    Also erases the hashed addresses of visitors after a day, and the saved steps of
-    research that nobody went on with for a week.
+    Also erases the hashed addresses of visitors and the calls of assistants after a
+    day, and the saved steps of research that nobody went on with for a week.
     """
     from synthkb.research_runs import forget_runs  # slow to import
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    tracing.start_from_env("worker")
     stopping = False
 
     def stop(*_: object) -> None:
@@ -184,6 +216,7 @@ def worker(
         read_specs = specs_reader(runner, engine)
         send_notice = notice_sender(engine)
         forget_addresses(engine)
+        forget_calls(engine)
         forget_runs(engine)
         filling = fill_embeddings(engine, embedders)
         next_fill = time.monotonic() + FILL_SECONDS
@@ -198,6 +231,7 @@ def worker(
                 return
             if time.monotonic() >= next_fill:
                 forget_addresses(engine)
+                forget_calls(engine)
                 forget_runs(engine)
                 filling = fill_embeddings(engine, embedders)
                 next_fill = time.monotonic() + FILL_SECONDS

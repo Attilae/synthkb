@@ -27,6 +27,9 @@ const kinds: [ExpenseKind, string, string][] = [
   ["specs", "Specs", "#1baf7a"],
   ["details", "Upload forms", "#eda100"],
   ["research", "Research agent", "#e87ba4"],
+  ["patches", "Patch suggestions", "#008300"],
+  ["web_research", "Web research", "#4a3aa7"],
+  ["assistant_search", "Assistant searches", "#e34948"],
 ];
 
 const outcomes = [
@@ -163,7 +166,7 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
           <h2 id="limits" className="heading text-2xl">
             Last 24 hours
           </h2>
-          <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-2">
+          <div className="mt-4 grid gap-x-10 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
             <LimitMeter
               label="Everyone"
               {...usage.everyone}
@@ -173,6 +176,11 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
               label="Visitors without an account"
               {...usage.visitors_limit}
               full="Close to the limit. At the limit, visitors are asked to sign in."
+            />
+            <LimitMeter
+              label="Web research"
+              {...usage.web_limit}
+              full="Close to the limit. At the limit, research only reads the manuals."
             />
           </div>
         </section>
@@ -255,7 +263,8 @@ async function Dashboard({ searchParams }: Pick<PageProps<"/review/usage">, "sea
         <p className="max-w-[75ch] text-label text-muted">
           Days are in UTC. Costs include an estimate for sorting the passages of each answer, and
           the expected cost where a call failed. The model averages leave that estimate out. Making
-          manuals and questions searchable is not counted; it costs less than a cent per manual.
+          manuals and questions searchable is only counted for assistants; it costs less than a
+          cent per manual.
         </p>
       </div>
     </>

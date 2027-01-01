@@ -65,6 +65,10 @@ def set_picture(
         document_id, file = document.id, document.sha256
         session.rollback()
         sha256 = save_picture(storage, file, body.picture.cutout)
+        # Meanwhile it may have been deleted, or moved to another item.
+        document = session.get(Document, document_id, with_for_update=True)
+        if document is None or document.item_id != item_id:
+            raise error(404, "document_not_found")
     item = session.get(Item, item_id, with_for_update=True)
     if item is None:
         raise error(404, "item_not_found")

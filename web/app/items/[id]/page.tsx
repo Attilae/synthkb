@@ -166,6 +166,14 @@ async function Details({ params }: Pick<PageProps<"/items/[id]">, "params">) {
                       </a>
                     </>
                   )}
+                  {admin && (
+                    <>
+                      {". "}
+                      <Link href={`/review/manuals/${document.id}`} className={linkClass}>
+                        Manage this manual
+                      </Link>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

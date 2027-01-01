@@ -100,7 +100,7 @@ export async function signUp(page: Page, name = "Test Person") {
   return email;
 }
 
-/** There is no page for this yet; the first admin comes from the command line. */
+/** Like the first admin, who comes from the command line. */
 export async function makeAdmin(email: string) {
   await query(`UPDATE "user" SET role = 'admin' WHERE email = $1`, [email]);
 }
@@ -140,11 +140,11 @@ export function pdf(text: string, drawing = ""): string {
 const admin = { method: "POST", headers: { "Content-Type": "application/json" } };
 
 /** Upload and approve through the AI service; manuals.spec.ts does it with the pages. */
-export async function publish(name: string, text: string): Promise<number> {
+export async function publish(name: string, text: string, drawing = ""): Promise<number> {
   const uploaded = await ai("user", "/documents?source_url=https://example.com/manual.pdf", {
     method: "POST",
     headers: { "Content-Type": "application/pdf" },
-    body: pdf(`${name} ${text}`),
+    body: pdf(`${name} ${text}`, drawing),
   });
   const { document_id, submission_id } = await uploaded.json();
   const body = JSON.stringify({ new_item: { maker: "E2E", name, kind: "module" } });

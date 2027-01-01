@@ -20,14 +20,25 @@ const sections = [
   {
     title: "Your account",
     text: [
-      "We save your name, your email address, a scrambled form of your password, and what you ask, upload, request and vote for. When you sign in we also save your network address and the name of your browser.",
+      "We save your name, your email address, a scrambled form of your password, and what you ask, upload, request and vote for. When you sign in we also save your network address and the name of your browser. If we block your account, we save the reason.",
       "When you use Research, we save its result and the values you approved. Until it is finished we also save every step, so that it can go on later. We delete the steps when it is finished, or after a week without a reply from you.",
+      "When you save a rack, we save its modules, its size and its power supply, and the patches suggested for it. Deleting the rack deletes them too. A rack you do not save stays in your browser until you close the tab.",
+    ],
+  },
+  {
+    title: "Assistants you connect",
+    text: [
+      "When you connect an assistant, such as Claude, we save which one it is and that you allowed it. It does not get your name, your email address or your questions on this site.",
+      "To limit how much it uses, we save which tool it used and when. We delete that after a day. Disconnecting an assistant deletes its access at once. We do not save what it searched for, but we send that to a company that runs AI models, to search the manuals.",
+      "What we answer goes to the assistant, and the company behind it handles that by its own rules.",
     ],
   },
   {
     title: "Who reads your questions",
     text: [
-      "Your question is sent to companies that run AI models, to search the manuals and write the answer. We do not send your name or email address with it. Leave personal details out of your questions.",
+      "Your question is sent to companies that run AI models, to search the manuals and write the answer. For patch suggestions we send the modules of your rack and what you wish for. We do not send your name or email address with either. Leave personal details out of your questions.",
+      "When you use Research and the manuals do not answer your question, an AI model turns it into searches of the web. Those go to the search company Exa, through OpenRouter, without your name or email address.",
+      "We use Langfuse to see how well the site works. For each answer it gets the cost, the time it took, whether it worked, and the number we saved it under. It does not get your question, the answer, or anything about you.",
     ],
   },
 ];

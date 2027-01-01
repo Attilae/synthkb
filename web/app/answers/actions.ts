@@ -32,10 +32,15 @@ export async function ask(_: AskState, form: FormData): Promise<AskState> {
     asker = await startVisitor();
   }
   const itemId = form.get("item_id");
+  const rackId = form.get("rack_id");
   const response = await tryAiFetch(asker, "/answers", {
     method: "POST",
     headers: json,
-    body: JSON.stringify({ question, ...(itemId && { item_id: Number(itemId) }) }),
+    body: JSON.stringify({
+      question,
+      ...(itemId && { item_id: Number(itemId) }),
+      ...(rackId && { rack_id: Number(rackId) }),
+    }),
   });
   if (!response?.ok) {
     return refuse(response ? await errorCode(response) : "unavailable");

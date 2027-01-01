@@ -12,7 +12,11 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
       disallow: [
         "/answers/",
         "/api/",
+        "/assistants",
+        "/consent",
         "/forgot-password",
+        // Planning a rack is open to everyone, saved ones are not.
+        "/racks/",
         "/research",
         "/reset-password",
         "/review",

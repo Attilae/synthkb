@@ -1,10 +1,11 @@
 """Read-only MCP tools over the published manuals and confirmed specs.
 
-Runs over stdio for the person who starts it, with their own database settings, so
-there is no sign-in. Don't serve it over HTTP without adding one.
+`kb mcp` serves them over stdio to the person who starts it, with their own database
+settings, so there is no sign-in here. mcp_http.py adds one for assistants elsewhere.
 """
 
-from typing import Annotated
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any
 
 from fastapi import HTTPException
 from mcp.server import MCPServer
@@ -59,9 +60,25 @@ Words = Annotated[
 ]
 
 
-def create_server(engine: Engine, embedders: Embedders) -> MCPServer:
-    """Without embedders, search uses full-text only and says that it is degraded."""
-    server = MCPServer("synthkb", title="Synth KB", instructions=INSTRUCTIONS)
+def create_server(
+    engine: Engine,
+    embedders: Embedders,
+    max_passages: int = 20,
+    may_embed: Callable[[], bool] = lambda: True,
+    middleware: Sequence[Callable[..., Any]] = (),
+) -> MCPServer:
+    """Without embedders, search uses full-text only and says that it is degraded.
+
+    `may_embed` is asked before each search that costs money.
+    """
+    server = MCPServer(
+        "synthkb",
+        title="Synth KB",
+        instructions=INSTRUCTIONS,
+        # Otherwise it sets up logging for the whole process, which is the API's too.
+        log_level=None,
+        middleware=middleware,
+    )
     # Postgres itself refuses to write, whatever a tool does.
     reader = engine.execution_options(postgresql_readonly=True)
 
@@ -92,17 +109,20 @@ def create_server(engine: Engine, embedders: Embedders) -> MCPServer:
     def search_manuals(
         question: Words,
         item_id: int | None = None,
-        limit: Annotated[int, Field(ge=1, le=20)] = 8,
+        limit: Annotated[int, Field(ge=1, le=max_passages)] = 8,
     ) -> SearchResponse:
         """Search the manuals, by words and by meaning. Returns passages with pages.
 
-        Set item_id when the question is about one product.
+        Set item_id when the question is about one product. If `degraded` is true, only
+        words were matched, so try the words that a manual would use.
         """
-        embedding = embed_query(embedders, question)
+        paid = bool(embedders) and may_embed()
+        embedding = embed_query(embedders, question) if paid else None
+        items = None if item_id is None else [item_id]
         with Session(reader) as session:
             return SearchResponse(
                 results=search_chunks(
-                    session, question, embedding, item_id=item_id, limit=limit
+                    session, question, embedding, items=items, limit=limit
                 ),
                 degraded=embedding is None,
             )

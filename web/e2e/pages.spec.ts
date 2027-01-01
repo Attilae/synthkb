@@ -23,7 +23,7 @@ test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("pages do not jump while loading, and the menu closes after a choice", async ({ page }) => {
-    for (const path of ["/", "/requests", "/research", "/privacy"]) {
+    for (const path of ["/", "/requests", "/racks", "/racks/new", "/research", "/privacy"]) {
       expect(await layoutShift(page, path), path).toBeLessThan(0.1);
     }
 
@@ -38,7 +38,7 @@ test.describe("on a phone", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signUp(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ["/", "/requests", "/research", "/upload"]) {
+    for (const path of ["/", "/requests", "/racks", "/racks/new", "/research", "/upload"]) {
       expect(await layoutShift(page, path), path).toBeLessThan(0.1);
     }
     await page.getByRole("button", { name: "Menu" }).click();

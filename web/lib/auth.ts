@@ -1,10 +1,15 @@
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
 import { admin } from "better-auth/plugins/admin";
+import { jwt } from "better-auth/plugins/jwt";
 import { after } from "next/server";
 import { Pool } from "pg";
 import { localDatabaseUrl } from "./database";
 import { sendEmail } from "./email";
 import { invites } from "./invite-plugin";
+import { mcpResource, READ_SCOPE } from "./mcp";
 import { siteUrl } from "./site-url";
 
 const HOUR = 60 * 60;
@@ -16,6 +21,8 @@ const HOUR = 60 * 60;
 // that is not theirs, and the name would let them write to its owner.
 export const auth = betterAuth({
   appName: "Synth KB",
+  // Would sign tokens for a session with the same keys as those for assistants.
+  disabledPaths: ["/token"],
   database: new Pool({
     connectionString: process.env.DATABASE_URL || localDatabaseUrl,
   }),
@@ -65,6 +72,13 @@ export const auth = betterAuth({
       });
     },
   },
+  user: {
+    additionalFields: {
+      // Whether this person may connect assistants to /mcp. Admins decide, on
+      // /review/people; nobody can set it while signing up.
+      assistants: { type: "boolean", required: false, defaultValue: false, input: false },
+    },
+  },
   // Counted in Postgres so the limit holds across server instances.
   rateLimit: {
     storage: "database",
@@ -87,5 +101,26 @@ export const auth = betterAuth({
       },
     },
   },
-  plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] }), invites()],
+  plugins: [
+    admin({
+      defaultRole: "user",
+      adminRoles: ["admin"],
+      // Only shown after the right password. The reason stays with the admins.
+      bannedUserMessage: "This account is blocked.",
+    }),
+    invites(),
+    // Assistants sign in with OAuth to use /mcp. Its access tokens are signed with the
+    // keys of this plugin.
+    jwt({ disableSettingJwtHeader: true }),
+    mcp({
+      resource: mcpResource(),
+      loginPage: "/sign-in",
+      consentPage: "/consent",
+      // Without "openid", an assistant never learns the name or address of a person.
+      scopes: [READ_SCOPE, "offline_access"],
+    }),
+    // An assistant names itself with the address of a public document about it, so
+    // nobody has to register one here.
+    cimd({ fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
+  ],
 });

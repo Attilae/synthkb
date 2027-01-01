@@ -4,6 +4,7 @@ from typing import Any, BinaryIO, Protocol
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 
 def document_key(sha256: str) -> str:
@@ -15,6 +16,11 @@ class Storage(Protocol):
     def put(self, key: str, file: BinaryIO) -> None: ...
 
     def get(self, key: str) -> bytes: ...
+
+    def exists(self, key: str) -> bool: ...
+
+    def delete(self, key: str) -> None:
+        """Does nothing if there is no such file."""
 
 
 class S3Storage:
@@ -32,6 +38,18 @@ class S3Storage:
 
     def get(self, key: str) -> bytes:
         return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+
+    def exists(self, key: str) -> bool:
+        try:
+            self._client.head_object(Bucket=self._bucket, Key=key)
+        except ClientError as exc:
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+                return False
+            raise
+        return True
+
+    def delete(self, key: str) -> None:
+        self._client.delete_object(Bucket=self._bucket, Key=key)
 
 
 @lru_cache

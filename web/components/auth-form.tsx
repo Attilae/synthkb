@@ -102,6 +102,10 @@ export function AuthForm({
         setError(problem(result.error));
       } else if ((mode === "sign-up" && !invite) || mode === "forgot") {
         setSentTo(email);
+      } else if (result.data && "url" in result.data && result.data.url) {
+        // An assistant sent this person here. The auth client is already leaving for
+        // the consent page.
+        return;
       } else {
         router.push(mode === "reset" ? "/sign-in?reset=1" : takePath());
         router.refresh();

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, joinedload, load_only
 from starlette.concurrency import run_in_threadpool
 
 from synthkb.auth import CurrentAdmin, CurrentUser, User
+from synthkb.chunk import Chunking
 from synthkb.database import get_session
 from synthkb.jobs import has_active_job
 from synthkb.models import (
@@ -64,15 +65,18 @@ FileName = Annotated[
 ]
 
 
-class UploadDetails(BaseModel):
+class DocumentDetails(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    file_name: FileName | None = None
     item_id: int | None = None
     revision: ShortText | None = None
     language: ShortText = "en"
     source_url: HttpUrl | None = None
     rights_note: LongText | None = None
+
+
+class UploadDetails(DocumentDetails):
+    file_name: FileName | None = None
 
 
 def without_repeats(functions: list[ModuleFunction]) -> list[ModuleFunction]:
@@ -226,6 +230,16 @@ def check_duplicate(session: Session, sha256: str, user: User) -> None:
     raise error(409, "duplicate_file", **extra)
 
 
+def lock_file(session: Session, sha256: str) -> None:
+    """Keeps apart adding a document with this file and deleting the file.
+
+    Held until the transaction ends.
+    """
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(document_key(sha256))))
+    )
+
+
 def store_upload(
     session: Session,
     storage: Storage,
@@ -241,8 +255,14 @@ def store_upload(
 
     # Stored before the row exists: a failure here leaves at most an unused
     # file, never a document without one.
-    storage.put(document_key(sha256), file)
+    key = document_key(sha256)
+    storage.put(key, file)
 
+    lock_file(session, sha256)
+    # An older document with the same file may have been deleted since.
+    if not storage.exists(key):
+        file.seek(0)
+        storage.put(key, file)
     document = Document(
         item_id=details.item_id,
         file_name=details.file_name,
@@ -487,9 +507,15 @@ def reject_submission(
 
 @router.post("/documents/{document_id}/ingest", status_code=202)
 def rerun_ingestion(
-    document_id: int, admin: CurrentAdmin, session: DatabaseSession
+    document_id: int,
+    admin: CurrentAdmin,
+    session: DatabaseSession,
+    chunking: Annotated[Chunking | None, Body()] = None,
 ) -> ReviewState:
-    """Retry a failed document, or rebuild the chunks of a published one."""
+    """Retry a failed document, or rebuild the chunks of a published one.
+
+    `chunking` is kept for later reruns. Without it, the last choice counts.
+    """
     document = session.get(Document, document_id, with_for_update=True)
     if document is None:
         raise error(404, "document_not_found")
@@ -498,6 +524,9 @@ def rerun_ingestion(
         raise error(409, "already_running")
     if document.status not in (DocumentStatus.FAILED, DocumentStatus.PUBLISHED):
         raise error(409, "not_ingestible", status=document.status)
+    if chunking is not None:
+        document.chunk_characters = chunking.characters
+        document.chunk_overlap = chunking.overlap
     # A published document stays searchable; a failed one is waiting again.
     if document.status is DocumentStatus.FAILED:
         document.status = DocumentStatus.APPROVED

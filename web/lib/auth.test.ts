@@ -14,6 +14,8 @@ vi.mock("./email", () => ({
   sendEmail: async (message: (typeof sent)[number]) => void sent.push(message),
 }));
 
+vi.mock("server-only", () => ({}));
+
 // Runs in its own temporary database, like the Python schema tests.
 describe.skipIf(!server)("auth", () => {
   const name = `synthkb_test_${randomUUID().replaceAll("-", "")}`;
@@ -114,6 +116,155 @@ describe.skipIf(!server)("auth", () => {
     await pool.query(`UPDATE "user" SET role = 'admin' WHERE id = $1`, [admin.id]);
     expect((await post("/admin/set-role", promote, admin.cookie)).status).toBe(200);
     expect(await roleOf(user.cookie)).toBe("admin");
+  });
+
+  it("lets only admins block people, which ends their sessions", async () => {
+    const user = await signUp("blocked@example.com");
+    const other = await signUp("bystander@example.com");
+    const admin = await signUp("blocker@example.com");
+    const pool = auth.options.database as Pool;
+    await pool.query(`UPDATE "user" SET role = 'admin' WHERE id = $1`, [admin.id]);
+    const block = { userId: user.id, banReason: "Uploads spam" };
+
+    expect((await post("/admin/ban-user", block, other.cookie)).status).toBe(403);
+    expect(await roleOf(user.cookie)).toBe("user");
+    expect((await post("/admin/ban-user", block, admin.cookie)).status).toBe(200);
+    expect(await roleOf(user.cookie)).toBeUndefined();
+
+    const refused = await signIn("blocked@example.com");
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ message: "This account is blocked." });
+    // Someone who only guesses does not learn it.
+    expect((await signIn("blocked@example.com", "wrong password")).status).toBe(401);
+
+    expect((await post("/admin/unban-user", { userId: user.id }, admin.cookie)).status).toBe(200);
+    expect((await signIn("blocked@example.com")).status).toBe(200);
+  });
+
+  it("tells assistants where to sign in, and lets nobody register one", async () => {
+    const read = async (path: string) => {
+      const response = await auth.handler(new Request(origin + path));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await read("/.well-known/oauth-protected-resource/mcp")).toMatchObject({
+      resource: `${origin}/mcp`,
+      authorization_servers: [`${origin}/api/auth`],
+      scopes_supported: ["manuals:read"],
+    });
+    const server = await read("/.well-known/oauth-authorization-server/api/auth");
+    expect(server.client_id_metadata_document_supported).toBe(true);
+    // No "openid", which would give away names and addresses.
+    expect(server.scopes_supported).toEqual(["manuals:read", "offline_access"]);
+    expect(server.registration_endpoint).toBeUndefined();
+    const client = { redirect_uris: ["https://assistant.test/callback"] };
+    expect((await post("/oauth2/register", client)).status).toBe(403);
+  });
+
+  it("does not sign tokens for sessions, which use the same keys", async () => {
+    const { cookie } = await signUp("token@example.com");
+    const response = await auth.handler(
+      new Request(`${origin}/api/auth/token`, { headers: { Cookie: cookie } }),
+    );
+    expect(response.status).toBe(404);
+  });
+
+  it("lets an assistant in only for a tester who still allows it", async () => {
+    const { assistantAccess, setAssistants } = await import("./users");
+    const { id } = await signUp("assistant@example.com");
+    const pool = auth.options.database as Pool;
+    const client = "https://assistant.test/client.json";
+    const access = () => assistantAccess(id, client);
+    const change = (sql: string) => pool.query(`UPDATE "user" SET ${sql} WHERE id = $1`, [id]);
+
+    expect(await access()).toBe("not_a_tester");
+    await setAssistants(id, true);
+    expect(await access()).toBe("disconnected");
+    await pool.query(
+      `INSERT INTO "oauthClient" (id, "clientId", "redirectUris") VALUES ('c1', $1, '[]')`,
+      [client],
+    );
+    await pool.query(
+      `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "createdAt", "updatedAt")
+       VALUES ('c1', $1, $2, '[]', now(), now())`,
+      [client, id],
+    );
+    expect(await access()).toBe("allowed");
+    expect(await assistantAccess(id, "https://other.test/client.json")).toBe("disconnected");
+    await change("banned = true");
+    expect(await access()).toBe("blocked");
+    await change(`"banExpires" = '2020-01-01'`);
+    expect(await access()).toBe("allowed");
+    await change(`"emailVerified" = false`);
+    expect(await access()).toBe("blocked");
+    expect(await assistantAccess("nobody", client)).toBe("blocked");
+    await expect(setAssistants("nobody", true)).rejects.toThrow();
+  });
+
+  it("disconnects one assistant of one person", async () => {
+    const { disconnect, listConnections } = await import("./connections");
+    const pool = auth.options.database as Pool;
+    const [a, b] = [await signUp("one@example.com"), await signUp("two@example.com")];
+    for (const client of ["app-1", "app-2"]) {
+      await pool.query(
+        `INSERT INTO "oauthClient" (id, "clientId", name, "redirectUris") VALUES ($1, $1, $1, '[]')`,
+        [client],
+      );
+      for (const { id } of [a, b]) {
+        await pool.query(
+          `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "createdAt", "updatedAt")
+           VALUES ($1 || $2, $1, $2, '[]', now(), now())`,
+          [client, id],
+        );
+        await pool.query(
+          `INSERT INTO "oauthRefreshToken" (id, token, "clientId", "userId", scopes, "createdAt", "expiresAt")
+           VALUES ($1 || $2, $1 || $2, $1, $2, '[]', now(), now())`,
+          [client, id],
+        );
+      }
+    }
+    await disconnect(a.id, "app-1");
+    const names = async (id: string) => (await listConnections(id)).map(({ name }) => name);
+    expect(await names(a.id)).toEqual(["app-2"]);
+    expect(await names(b.id)).toEqual(["app-2", "app-1"]);
+    const { rows } = await pool.query(
+      `SELECT "clientId", "userId" FROM "oauthRefreshToken" WHERE "clientId" = 'app-1'`,
+    );
+    expect(rows).toEqual([{ clientId: "app-1", userId: b.id }]);
+  });
+
+  it("does not let anyone make themselves a tester", async () => {
+    const body = { name: "Test", email: "tester@example.com", password, assistants: true };
+    await post("/sign-up/email", body);
+    const { cookie } = await signUp("eager@example.com");
+    await post("/update-user", { assistants: true }, cookie);
+    const { rows } = await (auth.options.database as Pool).query(
+      `SELECT FROM "user" WHERE email IN ('tester@example.com', 'eager@example.com') AND assistants`,
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("finds accounts by name or email, newest first", async () => {
+    const { ACCOUNTS_PER_PAGE, listAccounts } = await import("./users");
+    const pool = auth.options.database as Pool;
+    await pool.query(
+      `INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", role, banned, "banReason", "banExpires")
+       SELECT 'find' || n, 'Find_Me ' || n, n || '@find.test', true, now() + n * interval '1 minute',
+         CASE n WHEN 1 THEN 'admin' END, n IN (1, 2), 'Spam',
+         CASE n WHEN 2 THEN now() - interval '1 day' END
+       FROM generate_series(1, $1::int) n`,
+      [ACCOUNTS_PER_PAGE + 2],
+    );
+    const first = await listAccounts("find_me");
+    expect(first.total).toBe(ACCOUNTS_PER_PAGE + 2);
+    expect(first.accounts).toHaveLength(ACCOUNTS_PER_PAGE);
+    expect(first.accounts[0].id).toBe(`find${ACCOUNTS_PER_PAGE + 2}`);
+    expect((await listAccounts("FIND_ME", 2)).accounts).toMatchObject([
+      { id: "find2", role: "user", blocked: false },
+      { id: "find1", role: "admin", blocked: true, blockReason: "Spam" },
+    ]);
+    expect((await listAccounts("12@FIND.test")).accounts.map(({ id }) => id)).toEqual(["find12"]);
+    expect((await listAccounts("find%me")).total).toBe(0);
   });
 
   it("signs in with the right password only, and signs out", async () => {

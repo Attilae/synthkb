@@ -3,10 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Evidence } from "@/app/answers/[id]/evidence";
-import { linkClass } from "@/components/styles";
+import { RackReport } from "@/components/rack-report";
 import { errorCode, tryAiFetch } from "@/lib/ai-service";
 import { sourcePage } from "@/lib/catalog";
-import { checkLabel, checkRows, type CheckRow, type Run, stepText } from "@/lib/research";
+import { type Run, searchedWeb, stepText } from "@/lib/research";
 import { requireUser } from "@/lib/session";
 import { itemTitle } from "@/lib/uploads";
 import { Approvals } from "./approvals";
@@ -98,6 +98,24 @@ const messages = {
 };
 
 function Outcome({ run }: { run: Run }) {
+  if (run.status === "answered" && run.web_points.length > 0) {
+    return (
+      <Evidence
+        title={run.title!}
+        note="This is from the web, because the manuals we have don't say. Nobody at Synth KB has checked these pages, so open them before you rely on it."
+        points={run.web_points.map(({ text, citations }) => ({
+          text,
+          quotes: citations.map(({ url, title, quote }) => ({
+            kind: "web",
+            site: new URL(url).hostname.replace(/^www\./, ""),
+            title,
+            quote,
+            href: url,
+          })),
+        }))}
+      />
+    );
+  }
   if (run.status === "answered" && !run.report) {
     const manuals = new Map(run.documents.map((document) => [document.id, document]));
     return (
@@ -133,7 +151,13 @@ function Outcome({ run }: { run: Run }) {
         />
       )}
       {run.status === "paused" && run.can_continue && <GoOn runId={run.id} />}
-      {run.status === "answered" && <Report run={run} />}
+      {run.status === "answered" && (
+        <RackReport
+          report={run.report!}
+          decided={run.decided}
+          manuals={run.documents}
+        />
+      )}
     </div>
   );
 }
@@ -151,6 +175,12 @@ function State({ run }: { run: Run }) {
 function stateText(run: Run): { title: string; text?: string } {
   switch (run.status) {
     case "running":
+      if (searchedWeb(run)) {
+        return {
+          title: "Searching the web",
+          text: "The manuals don't say, so the agent looks further. This can take a few minutes. You can leave this page and come back.",
+        };
+      }
       return {
         title: "Reading the manuals",
         text: "This can take a minute. You can leave this page and come back.",
@@ -169,97 +199,15 @@ function stateText(run: Run): { title: string; text?: string } {
       };
     case "answered":
       return { title: run.title! };
+    case "not_found":
+      if (searchedWeb(run)) {
+        return {
+          title: "Nothing we can back up",
+          text: "The manuals we have don't say, and the agent found no web page that clearly does. That doesn't mean the answer is no.",
+        };
+      }
+      return messages.not_found;
     default:
       return messages[run.status];
   }
-}
-
-function Report({ run }: { run: Run }) {
-  const { report, decided } = run;
-  const rows = report!.width_hp.rows;
-  return (
-    <>
-      <div className="mt-8 grid gap-x-16 gap-y-9 lg:grid-cols-2">
-        {checkRows(report!, decided).map((row) => (
-          <CheckTable key={row.name} run={run} row={row} />
-        ))}
-      </div>
-      {rows && rows.length > 1 && (
-        <section aria-labelledby="places" className="mt-9">
-          <h2 id="places" className="heading text-2xl">
-            One way to place them
-          </h2>
-          <ol className="mt-3 space-y-1">
-            {rows.map((names, index) => (
-              <li key={index}>
-                <strong>Row {index + 1}:</strong> {names.join(", ") || "empty"}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-      <p className="mt-9 max-w-[75ch] text-label text-muted">
-        The sums are plain arithmetic, not written by an AI model. Pages are counted from the start
-        of the PDF. Check the values before you buy or wire anything up.
-      </p>
-    </>
-  );
-}
-
-const tones = {
-  fits: "bg-foreground text-background",
-  does_not_fit: "bg-danger-pale text-danger-dark",
-  unknown: "bg-panel",
-  not_checked: "bg-surface",
-};
-
-function CheckTable({ run, row: { name, unit, check, modules } }: { run: Run; row: CheckRow }) {
-  return (
-    <section>
-      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b-2 pb-3">
-        <h2 className="heading text-2xl">{name}</h2>
-        <span className={`rounded px-2.5 py-0.5 text-label font-semibold ${tones[check.status]}`}>
-          {checkLabel(check)}
-        </span>
-      </div>
-      <ul>
-        {modules.map(({ name, quantity, cited, documentId, approved }) => {
-          const href = cited ? linkTo(run, documentId, cited.page) : undefined;
-          return (
-            <li
-              key={name}
-              className="flex flex-wrap items-baseline justify-between gap-x-5 border-b border-line py-3"
-            >
-              <span className="min-w-0 wrap-anywhere">
-                {quantity > 1 && `${quantity} × `}
-                {name}
-                {cited && (
-                  <span className="block text-muted">
-                    {href ? (
-                      <a href={href} target="_blank" rel="noreferrer" className={`${linkClass} pointer-coarse:inline-block pointer-coarse:py-2.5`}>
-                        Page {cited.page}
-                      </a>
-                    ) : (
-                      `Page ${cited.page}`
-                    )}
-                    {approved ? ", approved by you" : ", checked by an admin"}
-                  </span>
-                )}
-              </span>
-              <strong className="ml-auto text-right">
-                {cited ? `${Math.abs(cited.value) * quantity} ${unit}` : "Not stated"}
-              </strong>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="flex justify-between gap-5 pt-3 text-lg font-bold">
-        <span>{check.not_stated.length > 0 ? "At least" : "Together"}</span>
-        <span>
-          {check.used} {check.available !== null && `of ${check.available} `}
-          {unit}
-        </span>
-      </p>
-    </section>
-  );
 }

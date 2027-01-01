@@ -48,6 +48,12 @@ class FakeStorage:
     def get(self, key) -> bytes:
         return self.files[key]
 
+    def exists(self, key) -> bool:
+        return key in self.files
+
+    def delete(self, key) -> None:
+        self.files.pop(key, None)
+
 
 class FakeEmbedder:
     def __init__(self, error: Exception | None = None) -> None:
@@ -651,6 +657,30 @@ def test_missing_vectors_are_filled_in_later(
     assert len(list(fill_embeddings(engine, both()))) == count
     assert set(filled(engine)) == {(True, True)}
     assert list(fill_embeddings(engine, both())) == []
+
+
+def test_vectors_carry_the_name_of_the_item_but_the_text_does_not(
+    client, engine, storage, pdf
+) -> None:
+    sent: list[str] = []
+
+    class Recorder:
+        def embed_documents(self, texts):
+            sent.extend(texts)
+            return [[1.0] * EMBEDDING_DIMENSIONS for _ in texts]
+
+    approved(client, pdf)
+    run_next_job(engine, storage, {"embedding": Recorder()})
+    with Session(engine) as session:
+        texts = list(session.scalars(select(Chunk.text).order_by(Chunk.position)))
+    expected = [f"Make Noise Maths manual\n{text}" for text in texts]
+    assert sent == expected
+    sent.clear()
+    # Filling in and embedding again send the same as ingestion did.
+    assert list(fill_embeddings(engine, {"embedding": Recorder()})) == []
+    list(fill_embeddings(engine, {"openai_embedding": Recorder()}))
+    list(fill_embeddings(engine, {"embedding": Recorder()}, again=True))
+    assert sent == expected * 2
 
 
 def test_withdrawn_manuals_are_not_sent_to_a_provider(

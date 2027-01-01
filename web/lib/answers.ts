@@ -51,6 +51,8 @@ export function askError(code: string): string {
       return "Synth KB has reached its limit for answers today. Try again later.";
     case "item_not_found":
       return "That item no longer exists. Ask from the home page instead.";
+    case "rack_not_found":
+      return "That rack no longer exists. Ask from the home page instead.";
     case "status_422":
       return `Write a question of 3 to ${MAX_QUESTION} characters.`;
     case "answer_failed":

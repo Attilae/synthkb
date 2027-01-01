@@ -36,6 +36,7 @@ export const aiEnv = {
   WEB_URL: webUrl,
   DAILY_LIMIT_USD: "1000",
   VISITOR_LIMIT_USD: "1000",
+  WEB_RESEARCH_LIMIT_USD: "1000",
   DATABASE_URL: databaseUrl,
   AUTH_TOKEN_SECRET: authTokenSecret,
   S3_ENDPOINT_URL: "http://127.0.0.1:58333",

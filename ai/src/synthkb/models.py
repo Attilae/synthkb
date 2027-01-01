@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     MetaData,
     Text,
     UniqueConstraint,
@@ -86,6 +87,9 @@ class ExpenseKind(StrEnum):
     SPECS = "specs"
     DETAILS = "details"
     RESEARCH = "research"
+    PATCHES = "patches"
+    WEB_RESEARCH = "web_research"
+    ASSISTANT_SEARCH = "assistant_search"
 
 
 class SubmissionStatus(StrEnum):
@@ -129,6 +133,14 @@ class ResearchStatus(StrEnum):
     FAILED = "failed"
     # Nobody went on for a week, and the saved steps are gone.
     EXPIRED = "expired"
+
+
+class PatchStatus(StrEnum):
+    PENDING = "pending"
+    READY = "ready"
+    # The manuals do not describe enough jacks to suggest something.
+    NOT_FOUND = "not_found"
+    FAILED = "failed"
 
 
 class JobKind(StrEnum):
@@ -273,6 +285,9 @@ class Document(Record, Updated, Base):
     specs_reviewed_by: Mapped[str | None]
     # The reason is on the submission, where the uploader sees it.
     withdrawn_by: Mapped[str | None]
+    # A synthkb.chunk.Chunking that an admin chose. Null for the defaults.
+    chunk_characters: Mapped[int | None]
+    chunk_overlap: Mapped[int | None]
 
     item: Mapped[Item | None] = relationship(
         back_populates="documents", foreign_keys=[item_id]
@@ -286,6 +301,11 @@ class Document(Record, Updated, Base):
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint(
             "status <> 'published' OR item_id IS NOT NULL", name="published_has_item"
+        ),
+        CheckConstraint(
+            "num_nulls(chunk_characters, chunk_overlap) IN (0, 2)"
+            " AND chunk_overlap >= 0 AND chunk_overlap * 4 <= chunk_characters",
+            name="chunking",
         ),
         # A rejected or withdrawn file may be uploaded again.
         Index(
@@ -486,6 +506,10 @@ class ResearchRun(Record, Base):
     points: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, server_default=text("'[]'")
     )
+    # Dumped web_research.WebPoint objects, when the answer is from the web.
+    web_points: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
     # A dumped rack.RackReport.
     report: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     cost: Mapped[float] = mapped_column(server_default=text("0"))
@@ -506,6 +530,55 @@ class ResearchRun(Record, Base):
     )
 
 
+class SavedRack(Record, Updated, Base):
+    """Someone's modules, and the case and supply they are in; see racks.py."""
+
+    __tablename__ = "racks"
+
+    user_id: Mapped[str] = mapped_column(index=True)
+    name: Mapped[str]
+    # Dumped rack.Pick objects, each item once. Not foreign keys, like the item ids
+    # of answers: a manual can be withdrawn while its module is in a rack.
+    modules: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    # The fields of rack.Rack. Null is not known.
+    row_hp: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    plus_12v_ma: Mapped[float | None]
+    minus_12v_ma: Mapped[float | None]
+    plus_5v_ma: Mapped[float | None]
+
+
+class PatchSuggestion(Record, Base):
+    """Patches a model suggested for a rack; see patches.py. Only its asker sees it."""
+
+    __tablename__ = "patch_suggestions"
+
+    user_id: Mapped[str]
+    # Null once the rack is deleted. The row then only counts towards the daily limit.
+    rack_id: Mapped[int | None] = mapped_column(
+        ForeignKey("racks.id", ondelete="SET NULL"), index=True
+    )
+    goal: Mapped[str | None]
+    status: Mapped[PatchStatus] = mapped_column(
+        text_enum(PatchStatus, "status"), server_default=PatchStatus.PENDING.value
+    )
+    # Dumped patches.Patch objects, checked against the manuals.
+    patches: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'")
+    )
+    # Modules of the rack whose manuals were not read for this.
+    left_out: Mapped[list[int]] = mapped_column(
+        ARRAY(BigInteger), server_default=text("'{}'")
+    )
+    model: Mapped[str | None]
+    prompt_version: Mapped[int | None]
+    cost: Mapped[float | None]
+
+    __table_args__ = (
+        # For counting someone's suggestions of the last day.
+        Index("ix_patch_suggestions_user_id_created_at", "user_id", "created_at"),
+    )
+
+
 class Expense(Record, Base):
     """What one call to a model cost in US dollars; see spending.py."""
 
@@ -517,6 +590,22 @@ class Expense(Record, Base):
     __table_args__ = (
         CheckConstraint("cost >= 0", name="cost_not_negative"),
         Index("ix_expenses_created_at", "created_at"),
+    )
+
+
+class AssistantCall(Record, Base):
+    """A tool that an assistant used, only to count it; see assistants.py.
+
+    Never what was asked. The worker deletes it after a day.
+    """
+
+    __tablename__ = "assistant_calls"
+
+    user_id: Mapped[str]
+    tool: Mapped[str]
+
+    __table_args__ = (
+        Index("ix_assistant_calls_user_id_created_at", "user_id", "created_at"),
     )
 
 

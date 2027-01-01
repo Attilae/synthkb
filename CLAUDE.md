@@ -11,6 +11,8 @@ There is no root-level task runner; run commands from the relevant directory.
 ```console
 docker compose up -d              # Postgres on localhost:5432, S3 storage (SeaweedFS) on localhost:8333, email inbox (Mailpit) on localhost:8025 (from the root)
 
+docker compose --profile evals up -d phoenix   # keeps evaluation runs, at http://localhost:6006
+
 # ai/ (Python >=3.11, uv)
 uv sync --locked --dev
 uv run pytest
@@ -22,6 +24,7 @@ uv run synthkb                    # only prints the local database URL
 uv run kb inspect path/to/manual.pdf
 uv run --env-file ../.env uvicorn synthkb.main:app --reload   # copy .env.example to .env and fill in the blanks first
 uv run --env-file ../.env kb worker         # ingests approved documents; --once drains the queue and exits
+uv run --env-file ../.env kb reembed        # new vectors for all published manuals; costs money
 uv run --env-file ../.env kb mcp            # read-only MCP tools over stdio
 uv run --env-file ../.env kb research "Do Rings and Maths fit in 42 HP?"   # research agent; costs money
 
@@ -85,7 +88,7 @@ Extract tests inject a fake extractor through `create_app`. They do not call the
 
 `ai/evals/compare_specs.py` scores models on the eight week 1 manuals against answers read by hand (`evals/specs.json`). It needs a key and the local PDFs, and costs money, so it is not part of the tests. Run it before changing the default models or the prompt.
 
-Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `expenses` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
+Alembic (`ai/migrations/`) owns `items`, `documents`, `chunks`, `submissions`, `requests`, `request_votes`, `ingestion_jobs`, `answers`, `research_runs`, `racks`, `patch_suggestions`, `expenses`, `assistant_calls` and `manual_readings`, defined in `ai/src/synthkb/models.py`. Points that are easy to miss:
 
 - Better Auth keeps its own tables (`user`, `session`, `account`, `verification`, `rateLimit`, and our plugin's `invite`) in the same database, created by `auth migrate` in `web/`. `env.py` hides tables that aren't in the models from autogenerate, so dropping one of our own tables must be written by hand. User id columns (`uploaded_by`, `reviewed_by`, ...) are text without foreign keys for the same reason.
 - `documents.status` is the full lifecycle; `submissions.status` is only the review decision. Only `published` documents may be searched: read chunks through `published_chunks()` in `search.py`, which filters for that.
@@ -107,7 +110,18 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `ingestion_jobs.kind` separates publishing (`ingest`) from spec extraction (`specs`), with one active job per document and kind. Publishing queues the extraction in the same transaction, so a failing model never holds back a manual. Without `OPENROUTER_API_KEY` the worker leaves those jobs waiting.
 - Lock order is job then document in the worker. Routes lock the document and must check `has_active_job` before inserting a job, never lock an existing one.
 - `embed.py`: Voyage `voyage-4` is preferred, OpenAI `text-embedding-3-small` is the fallback when `OPENAI_API_KEY` is set. `Embedders` maps each provider's `chunks` column to its client, preferred first. Ingestion asks every provider and publishes if at least one answers.
+- `with_item_name` in `chunk.py` puts the item's maker and name in front of what is embedded and reranked. `chunks.text` stays as printed, because quotes are checked against it. After a change to what is embedded, compare it with `evals/compare_search.py`, then run `kb reembed` where manuals are already published.
 - `fill_embeddings` in `jobs.py` adds the vectors a provider missed, for published chunks only. The worker runs it at startup and every five minutes when no job is due, so setting `OPENAI_API_KEY` later also embeds existing manuals.
+
+### Managing manuals
+
+`manuals.py` has `GET`, `PUT` and `DELETE /documents/{id}` for admins, and `/review/manuals/[id]` is their page. Picking a picture there uses `picture_routes.py`.
+
+- Moving a manual to another item drops its vectors, which carry the old name; the worker makes new ones within five minutes. It takes its picture along, unless that item has one. Specs confirmed from it become the draft again, because they were checked for another product.
+- `POST /documents/{id}/ingest` takes an optional `Chunking` (`chunk.py`), kept on the document for later reruns. Null columns mean the defaults. The limits are repeated in `web/lib/manuals.ts`. Larger chunks make every answer cost more.
+- Deleting removes the document, its chunks, jobs, submissions, picture and file, but not the item. An upload that waits for review must be rejected first. It locks jobs before the document, like the worker, because the jobs are deleted with it.
+- `lock_file` keeps deleting a file apart from adding a document with the same one. Whatever adds a document must take it and check that the file still exists.
+- Withdrawing keeps the file and tells the uploader why; deleting tells nobody.
 
 ### Filling in the forms
 
@@ -141,7 +155,8 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `text_rank` counts the item's maker, name and aliases as part of each chunk and uses `ts_rank`, not `ts_rank_cd`. On the 40 local manuals this put a right passage first for 15 of 16 trial questions, against 4 before. That is a small tuning set, not an evaluation.
 - `hnsw.iterative_scan` is required: the status filter runs after the vector index, so without it unpublished neighbours crowd out results. `test_unpublished_neighbours_do_not_crowd_out_results` forces the index to prove this.
 - If Voyage fails, the question is embedded by OpenAI and compared with `openai_embedding`. If that fails too, search uses full-text only and returns `degraded: true`.
-- `evals/compare_search.py` compares keyword, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
+- `evals/compare_search.py` compares keyword, BM25, vector, hybrid and reranked search on `evals/search_questions.json` (25 questions over all local manuals, in a database of its own called `search_evals`). It costs money, so it is not part of the tests. Only answers are reranked, not `GET /search`.
+- On those questions and 24 from `questions.json`, the item's name in the vectors put a right page in the top 5 of hybrid search for 43 of 49, against 38 without. Section titles from the PDF outline on top of that changed nothing worth their code, so `chunks.section` stays empty. Reranked search found nearly all of them either way.
 - Vector search always returns its nearest chunks, however unrelated, so a result is not evidence that the manuals answer the question.
 
 ### Answers
@@ -169,16 +184,47 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - Raise `PROMPT_VERSION` with every change to `SYSTEM`. `OPENROUTER_ANSWER_MODELS` has a default that is duplicated in `.env.example`.
 - `evals/compare_answers.py` scores models on `evals/questions.json` (45 questions, 15 of which the manuals do not answer). It costs money, so it is not part of the tests. Run it before changing the prompt, the models, chunking or search.
 
+### Tracing and evaluation runs
+
+`tracing.py` sends spans to one receiver: Langfuse in production (`start_from_env`, in the API and the worker), or Phoenix in evaluations (`evals/recording.py`). Without settings nothing is sent.
+
+- Langfuse gets no content. `note` is for numbers and our own labels only; anything a person, manual or model wrote goes through `write_input` and `write_output`, which do nothing there. A failed step sends the type of the exception, because messages quote drafts. `test_langfuse_never_gets_what_people_manuals_or_models_wrote` proves it; add new kinds of calls to it. `/privacy` describes this.
+- Never make the provider the global one of OpenTelemetry, and don't add the Langfuse SDK or auto-instrumentation: those send content.
+- A new paid call goes inside `tracing.model_call`. `read_reply` and `ask_model` add the model, tokens and cost. Embeddings and reranking are not traced.
+- `evals/recording.py` saves runs in Phoenix if it is running. It only sends to this computer, because runs hold text of the manuals. The scripts keep their own scoring; Phoenix only stores it.
+
 ### MCP server and rack check
 
 `kb mcp` (`mcp_server.py`) serves `find_items`, `get_specs`, `search_manuals` and `check_rack` over stdio. `rack.py` holds the arithmetic and knows nothing about MCP.
 
-- There is no sign-in: it runs on the computer of someone who has the database settings. Don't serve it over HTTP without adding one.
+- `kb mcp` has no sign-in: it runs on the computer of someone who has the database settings.
+- Assistants elsewhere use `/mcp` of the web app (`web/app/mcp/route.ts`), which signs them in with OAuth (`mcp()` in `lib/auth.ts`, `/consent`) and forwards to `/mcp` of the API (`mcp_http.py`) with our own token, always with the role `user`. The API's route is added when it starts, so it is not in `/openapi.json`.
+- Only testers may connect assistants: `user.assistants`, off by default, which admins switch on `/review/people`, also for themselves.
+- A token of an assistant lives for an hour, so `/mcp` checks the account, that switch and the consent on every call (`assistantAccess` in `lib/users.ts`). Without a consent it answers 401, so that the assistant asks the person again.
+- `/assistants` has the steps to connect and the connected apps (`lib/connections.ts`). Only testers see it, and people who still have a connection. It repeats the limits of `assistants.py`. Disconnecting deletes the tokens along with the consent, because Better Auth keeps them.
+- An assistant is only allowed `manuals:read`. Don't add the scope `openid`: it gives away names and addresses. Keep open client registration off; assistants name themselves with a public document (CIMD).
 - Its connection is read-only in Postgres, so a tool that writes fails. `test_tools_cannot_write` proves it.
 - Nothing may print to stdout, which carries the protocol. Logs go to stderr.
 - `check_rack` only uses `items.specs` of published manuals. A value that is not stated makes a check `unknown`, never zero. Over the limit is `does_not_fit` even when values are missing.
 - `place` puts modules in rows widest first. With several rows, finding no arrangement does not prove there is none, so that is `unknown` too.
-- Searches embed the question, which costs money and is not counted, like `GET /search`.
+- With `kb mcp`, searches embed the question, which costs money and is not counted, like `GET /search`.
+- `assistants.py` limits `/mcp`: 200 calls in 24 hours per person, 100 of them searches, counted in `assistant_calls` before they run. The worker deletes the rows after a day (`forget_calls`). A new tool goes in `TOOLS`, or it is counted and logged as `unknown`.
+- Searches through `/mcp` reserve `ExpenseKind.ASSISTANT_SEARCH`. When the daily budget is used up, they match words only.
+- The log says which tool ran, how it ended and how long it took. Never log or save what was asked, or who asked.
+
+### Racks and patch suggestions
+
+`racks.py` has saved racks and `patches.py` the suggestions for them. `/racks` is their page.
+
+- `POST /racks/check` needs no token, because visitors may plan a rack. It takes any item id, so it must not name items without a published manual.
+- `load_modules(missing_ok=True)` keeps such items as modules nothing is known about. Dropping them would make a total look complete.
+- The planner asks `app/api/racks/check` and not a Server Action, because those wait for each other. An unsaved plan is a `useDraft` in the tab.
+- A question with `rack_id` only searches the manuals of that rack (`within` in `answers.py`). The answer page asks without it.
+- A patch over several modules is not in any manual, so `check` of `answers.py` cannot prove it. `check_patch` proves less: each jack and control is named in an exact quote from its module's manual, copies exist, an input takes one cable, and numbers are cited. It cannot see that an output is an output, or that a patch sounds good, so the page must keep saying that these are untested ideas.
+- One good patch is enough. Only when none passes does the model get the problems, once.
+- At most `MAX_MODULES` manuals are read: those named in the goal first, then different functions. The others are listed as `left_out`.
+- Deleting a rack empties its suggestions but keeps the rows, because they count towards the daily limit.
+- Raise `PROMPT_VERSION` in `patches.py` with every change to its `SYSTEM`. It uses `OPENROUTER_ANSWER_MODELS`. There is no evaluation of the suggestions yet.
 
 ### Research agent
 
@@ -189,14 +235,20 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - LangGraph runs a node again from its first line on resume, so nothing with an effect may come before `interrupt()` in `approve`.
 - `verdict` words the result of a rack check. Never show the model's title or points next to it: a point with real quotes and numbers can still be false. So a second question next to a rack question goes unanswered.
 - Limits of a case or supply must be numbers in the question (`check_limits`).
+- `web_research.py` adds the nodes `plan`, `search` (in parallel), `synthesize` and `review` for a run that ends in `not_found`. A `failed` run or a rack check never goes there. Without a `Web`, `create_agent` leaves them out.
+- Sources from the web are the excerpts in the `url_citation` annotations, never what the searching model says. Keep the engine `exa`: native search returns no excerpts to check quotes against, and OpenAI's ignores `excluded_domains`, which keeps ModularGrid out.
+- `check_report` runs `check` of `answers.py` on them. If the question states HP, mA or A, that number proves nothing and the title is a fixed one, because the model added up widths against its instructions. The reviewer starts with the last of `OPENROUTER_ANSWER_MODELS`, so that no model reviews itself. Never show a report it refused.
+- What the web says stays in `research_runs.web_points` and never goes to `items`. The page must keep saying that nobody checked it.
+- Web calls reserve `ExpenseKind.WEB_RESEARCH`, which has its own limit (`WEB_RESEARCH_LIMIT_USD`) inside `DAILY_LIMIT_USD`. `plan` only starts a round that fits the budget; otherwise the run stays `not_found`.
+- Parallel searches write `cost`, `pages` and `searched` together, so nodes return what to add, not the new total.
 - Models stop early or skip the rack check, and a prompt did not prevent it. So `answer` is refused once for each of two reasons (`sent_back`): the question states a limit in HP, mA or A but there was no `check_rack`, or values are missing that nobody was asked about. After that it may finish.
-- Every model call reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
+- Every model call about the manuals reserves `ExpenseKind.RESEARCH`. When the budget is used up, the run can go on later on the same thread.
 - Keep the state plain data, because the Postgres checkpointer saves it. That creates its own tables (`checkpoint*`), which our migrations must not touch. `migrations/env.py` sets them up after every upgrade.
 - `research_runs` holds what the page shows. A run works in a thread pool of the API, and `durability="sync"` saves each step before the next one costs money. The saved steps are deleted with the result, or after a week by the worker (`forget_runs`).
 - `attempt` is the fencing value: whoever goes on with a run raises it, and `save` refuses writes with an older one. A run that is `running` but untouched for `STALE` has lost its process. It counts as `paused` and can go on.
 - A run that stops by itself can go on `MAX_CONTINUES` times, because a failed call may have cost money. One run per person at a time is a partial unique index.
 - `/research` polls while a run is working. `web/lib/research.ts` mirrors the responses and error codes. Nothing is chosen in advance in the approval form.
-- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it.
+- LangSmith tracing turns itself on when `LANGSMITH_TRACING` is set, and then sends questions and manual text away. Don't set it; `tracing.py` covers research too.
 
 ### Requests
 
@@ -223,6 +275,7 @@ Tests that use the `migrated`, `session` or `engine` fixtures (`ai/tests/conftes
 - `lib/auth.ts` is the Better Auth config. Its CLI loads the file directly, so it can't import `server-only` or use the `@/` alias. After adding a plugin or field, run `pnpm exec auth migrate`.
 - Email goes out over plain SMTP: `lib/email.ts` for accounts and `ai/src/synthkb/mail.py` for voters, both with `SMTP_URL` and `EMAIL_FROM`. Without them, development uses Mailpit and production fails to send. The worker needs `WEB_URL` too, and sends nothing if one is missing.
 - Sign-up needs an invitation unless `OPEN_SIGN_UP=true`. `lib/invite-plugin.ts` holds the rules and table, `lib/invites.ts` what `/review/people` does. A valid token proves the address, so those accounts start confirmed. Only the token's hash is stored.
+- `/review/people` also lists accounts (`lib/users.ts`), makes admins and blocks people, through the admin plugin of Better Auth. Admins cannot change their own account there, so one always remains. Blocking ends all sessions, hides nothing the person added, and the reason is only shown to admins.
 - `lib/turnstile.ts` checks visitors' questions and open sign-ups with Cloudflare Turnstile, and refuses when in doubt. Without both keys the question box asks visitors to sign in, and sign-up has no such check. `web/e2e/turnstile.mjs` stands in for Cloudflare.
 - `lib/asker.ts` knows who is asking: the account, or the signed `visitor` cookie. Answers stay with the visitor after signing in, because moving them would reset the count, so read them through `fetchAnswer`. Use `AskBox`, not `AskForm`, on pages.
 - `lib/next-path.ts` lists the pages people may return to after signing in; add new ones there. `lib/return-to.ts` keeps the page and the question in the browser. Never put a question in a link or an email.

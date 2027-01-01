@@ -9,6 +9,8 @@ type Props = {
   path: string;
   /** Ask about this item only. */
   itemId?: number;
+  /** Ask about the modules in this rack only. */
+  rackId?: number;
   question?: string;
   placeholder?: string;
   /** How many more questions a visitor has, once they have asked one. */

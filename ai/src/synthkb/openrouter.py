@@ -15,6 +15,7 @@ from llama_index.core.llms import ChatMessage
 from llama_index.llms.openai_like import OpenAILike
 from pydantic import BaseModel
 
+from synthkb import tracing
 from synthkb.extract import ManualPage, format_pages
 from synthkb.specs import ItemSpecs
 
@@ -116,6 +117,35 @@ def chat_request(
     }
 
 
+def search_request(
+    api_key: str, models: list[str], messages: list[dict[str, str]], excluded: list[str]
+) -> dict[str, Any]:
+    """Like chat_request, for a model that searches the web and answers in words.
+
+    Exa is named because it returns excerpts of the pages, which quotes are checked
+    against, and obeys the excluded sites. The search of OpenAI does neither.
+    """
+    parameters = {
+        "engine": "exa",
+        "max_results": 5,
+        # Every search costs $0.007.
+        "max_uses": 2,
+        "max_characters": 2000,
+        "excluded_domains": excluded,
+    }
+    return {
+        "url": URL,
+        "headers": {"Authorization": f"Bearer {api_key}"},
+        "timeout": TIMEOUT_SECONDS,
+        "json": {
+            **routing(models),
+            "max_tokens": MAX_TOKENS,
+            "messages": messages,
+            "tools": [{"type": "openrouter:web_search", "parameters": parameters}],
+        },
+    }
+
+
 def read_reply(response: httpx.Response, output: type[Output]) -> Reply[Output]:
     response.raise_for_status()
     body = response.json()
@@ -123,6 +153,7 @@ def read_reply(response: httpx.Response, output: type[Output]) -> Reply[Output]:
     if not body.get("choices"):
         raise RuntimeError(f"OpenRouter returned an error: {body.get('error')}")
     choice = body["choices"][0]
+    tracing.replied(body["model"], body.get("usage"), choice["message"]["content"])
     if choice["finish_reason"] != "stop":
         raise RuntimeError(f"The model stopped early: {choice['finish_reason']}")
     return Reply(
@@ -179,6 +210,8 @@ def ask_model(
         raise exc.__cause__ or exc from None
     completion = response.raw
     choice = completion.choices[0]
+    usage = completion.usage.model_dump() if completion.usage else None
+    tracing.replied(completion.model, usage, choice.message.content or "")
     if choice.finish_reason != "stop":
         raise RuntimeError(f"The model stopped early: {choice.finish_reason}")
     return Reply(
@@ -206,7 +239,8 @@ class OpenRouterExtractor:
             {"role": "user", "content": format_pages(pages)},
         ]
         request = chat_request(self._api_key, self._models, messages, ItemSpecs)
-        return read_reply(await self._client.post(**request), ItemSpecs)
+        with tracing.model_call("extract specs", messages):
+            return read_reply(await self._client.post(**request), ItemSpecs)
 
 
 def settings(variable: str, default: str) -> tuple[str, list[str]]:
